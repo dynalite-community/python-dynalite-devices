@@ -1,7 +1,7 @@
 """Class to create devices from a Dynalite hub."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from .config import DynaliteConfig
@@ -186,6 +186,7 @@ class DynaliteDevices:
         configurator = DynaliteConfig(config)
         self._configured = False
         old_states = self._visible_states()
+        known = self._known_items()
         # insert the global values
         self._host = configurator.host
         self._port = configurator.port
@@ -208,8 +209,8 @@ class DynaliteDevices:
                 self.create_channel_if_new(area, channel)
             for preset in self._area[area][CONF_PRESET]:
                 self.create_preset_if_new(area, preset)
-        # and ask for initial status if needed
-        self.request_area_states()
+        # and ask for the initial status of what is new, if needed
+        self.request_area_states(known)
         # register the rooms (switches on presets 1/4)
         # all the devices should be created for channels and presets
         self.register_rooms()
@@ -369,11 +370,37 @@ class DynaliteDevices:
             if not device.hidden
         }
 
-    def request_area_states(self, after_reconnect: bool = False) -> None:
+    def _known_items(self) -> set[tuple[str, int, int]] | None:
+        """Return what we already asked the state of, or saw on the bus since.
+
+        An area is in there with its query channel, so that it is asked again
+        when that changes. None means that we never asked for anything.
+        """
+        if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
+            return None
+        known = {
+            (CONF_AREA, area, self._area[area][CONF_QUERY_CHANNEL])
+            for area in self._configured_items
+        }
+        for conf, table in (
+            (CONF_PRESET, self._added_presets),
+            (CONF_CHANNEL, self._added_channels),
+        ):
+            for area, devices in table.items():
+                items = self._area.get(area, {}).get(conf, {})
+                known.update((conf, area, item) for item in devices if item in items)
+        return known
+
+    def request_area_states(
+        self,
+        known: Collection[tuple[str, int, int]] | None = None,
+        after_reconnect: bool = False,
+    ) -> None:
         """Ask for the preset and channel levels of every area, if active.
 
-        After a reconnect, the queries are only for that connection. If it is
-        lost as well, the next one asks for everything again.
+        With known, leave out the areas and channels that are in there. After a
+        reconnect, the queries are only for that connection. If it is lost as
+        well, the next one asks for everything again.
 
         An area is also asked when a command for it was dropped, even if not
         active. It already has the state it would have had after the command.
@@ -382,16 +409,27 @@ class DynaliteDevices:
             self._dynalite.take_dropped_areas() if after_reconnect else set()
         )
         active = self._active in [ACTIVE_INIT, ACTIVE_ON]
-        for area in self._area:
+        for area, area_config in self._area.items():
             if not active and area not in dropped_areas:
                 continue
-            self._dynalite.request_area_preset(
-                area, self._area[area][CONF_QUERY_CHANNEL], after_reconnect
-            )
-            for channel in self._area[area][CONF_CHANNEL]:
+            query_channel = area_config[CONF_QUERY_CHANNEL]
+            if (
+                known is None
+                or (
+                    area in self._configured_items
+                    and (CONF_AREA, area, query_channel) not in known
+                )
+                or any(
+                    (CONF_PRESET, area, preset) not in known
+                    for preset in area_config[CONF_PRESET]
+                )
+            ):
+                self._dynalite.request_area_preset(area, query_channel, after_reconnect)
+            for channel in area_config[CONF_CHANNEL]:
                 if after_reconnect and self._is_cover_channel(area, channel):
                     continue
-                self._dynalite.request_channel_level(area, channel, after_reconnect)
+                if known is None or (CONF_CHANNEL, area, channel) not in known:
+                    self._dynalite.request_channel_level(area, channel, after_reconnect)
 
     def _is_cover_channel(self, area: int, channel: int) -> bool:
         """Return whether a time cover follows the level of a channel.
