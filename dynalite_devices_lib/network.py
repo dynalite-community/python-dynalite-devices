@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .const import LOGGER
 from .dynet import MAX_TEMPERATURE
 from .errors import NotConnectedError as NotConnectedError  # also for applications
 from .network_config import MAX_PRESET as MAX_PRESET, NetworkConfig
@@ -35,9 +36,12 @@ class Subscribers[*Args]:
         return unsubscribe
 
     def tell(self, *args: *Args) -> None:
-        """Call everyone back."""
+        """Call everyone back. A callback that fails does not stop the others."""
         for callback in list(self._callbacks.values()):
-            callback(*args)
+            try:
+                callback(*args)
+            except Exception:
+                LOGGER.exception("Error in subscriber %s with %s", callback, args)
 
 
 class Observable:
