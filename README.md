@@ -52,7 +52,8 @@ unchanged.
 `DynaliteDevices.network` describes the Dynet network itself, instead of the
 devices made from it. It uses the same connection and configuration, and is the
 start of the API planned in
-[#33](https://github.com/dynalite-community/python-dynalite-devices/issues/33):
+[#33](https://github.com/dynalite-community/python-dynalite-devices/issues/33).
+It may still change in any release until Home Assistant uses it:
 
 ```python
 area = devices.network.areas[12]
