@@ -17,6 +17,7 @@ import time
 from .const import (
     CONF_ACTION,
     CONF_ACTION_CMD,
+    CONF_ACTION_REPORT,
     CONF_AREA,
     CONF_CHANNEL,
     CONF_PRESET,
@@ -36,6 +37,7 @@ from .const import (
     LOGGER,
     MESSAGE_DELAY,
     QUEUED_PACKET_TIMEOUT,
+    REPORT_TIMEOUT,
     UNACKED_TIMEOUT,
 )
 from .dynet import (
@@ -47,7 +49,7 @@ from .dynet import (
 )
 from .event import DynetEvent
 from .inbound import DynetInbound
-from .opcodes import SyncType
+from .opcodes import OpcodeType, SyncType
 
 
 class Dynalite:
@@ -61,6 +63,11 @@ class Dynalite:
         # Packets waiting to be sent, with the monotonic time they were queued,
         # and whether to drop them if the connection is lost before that
         self._out_buffer: list[tuple[DynetPacket, float, bool]] = []
+        # Preset queries sent on this connection. For the ones that refresh the
+        # state after a reconnect, until when an unanswered area may answer. For
+        # any others, how many each area did not answer yet.
+        self._refresh_queries: dict[int, float] = {}
+        self._other_queries: dict[int, int] = {}
         self._last_sent = 0.0
         self._message_delay = MESSAGE_DELAY  # public for testing
         self._reader: asyncio.StreamReader | None = None
@@ -127,6 +134,7 @@ class Dynalite:
         LOGGER.debug("Connecting to Dynet on %s:%s", host, port)
         self._loop = asyncio.get_running_loop()
         self._resetting = False
+        self._forget_queries()
         result = await self.connect_internal(host, port)
         if result and not self._resetting:
             self._reader_future = self._loop.create_task(self.reader_loop(host, port))
@@ -170,6 +178,7 @@ class Dynalite:
                 self._reader = None
                 return  # stop loop
             self.drop_stale_packets()
+            self._forget_queries()
             # A new connection starts a new stream, so a partial packet left
             # over from the old one can never be completed
             if self._in_buffer:
@@ -351,6 +360,7 @@ class Dynalite:
         LOGGER.debug("Have packet: %s", packet)
         event = self.event_from_packet(packet)
         if event:
+            event.is_refresh = self._is_refresh(event)
             self.broadcast(event)
         # If there is still buffer to process - start again
         if len(self._in_buffer) >= 8:
@@ -380,6 +390,39 @@ class Dynalite:
             )
         self._out_buffer = fresh
 
+    def _forget_queries(self) -> None:
+        """Forget the queries of the last connection, which can't be answered now."""
+        self._refresh_queries = {}
+        self._other_queries = {}
+
+    def _query_sent(self, packet: DynetPacket, is_refresh: bool) -> None:
+        """Remember that an area was asked for its preset."""
+        if packet.command != OpcodeType.REQUEST_PRESET.value:
+            return
+        if is_refresh:
+            self._refresh_queries[packet.area] = time.monotonic() + REPORT_TIMEOUT
+        else:
+            self._other_queries[packet.area] = (
+                self._other_queries.get(packet.area, 0) + 1
+            )
+
+    def _is_refresh(self, event: DynetEvent) -> bool:
+        """Return whether an event only answers the query after a reconnect.
+
+        Answers don't say which query they are for, and any of them can get lost.
+        So if the application asked as well, the first answer is for the
+        application, and the refresh is what may stay unanswered.
+        """
+        if event.event_type != EVENT_PRESET or not event.data:
+            return False
+        if event.data.get(CONF_ACTION) != CONF_ACTION_REPORT:
+            return False
+        area = event.data[CONF_AREA]
+        if self._other_queries.get(area):
+            self._other_queries[area] -= 1
+            return False
+        return time.monotonic() < self._refresh_queries.pop(area, 0.0)
+
     def _write_query(
         self, packet: DynetPacket, drop_on_disconnect: bool = False
     ) -> None:
@@ -400,6 +443,9 @@ class Dynalite:
 
         Raise ValueError if the values do not fit in a packet. Such a packet is
         not queued, as it would block the ones after it.
+
+        The queries that refresh the state after a reconnect are dropped if the
+        connection is lost again before they are sent.
         """
         if new_packet is not None:
             try:
@@ -424,10 +470,11 @@ class Dynalite:
                 return
         if len(self._out_buffer) == 0:
             return
-        packet = self._out_buffer[0][0]
+        packet, _, is_refresh = self._out_buffer[0]
         msg = packet.msg
         self._writer.write(msg)
         LOGGER.debug("Dynet Sent: %s", [int(byte) for byte in msg])
+        self._query_sent(packet, is_refresh)
         self._last_sent = time.time()
         del self._out_buffer[0]
         if len(self._out_buffer) > 0:

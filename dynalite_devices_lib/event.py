@@ -11,6 +11,9 @@ class DynetEvent:
         """Initialize the event."""
         self.event_type = event_type.upper() if event_type else None
         self.data = data
+        # Whether this answers a query that the library sent after a reconnect.
+        # Nobody did anything then, so only the state is updated.
+        self.is_refresh = False
 
     def __repr__(self):
         """Print the event."""
