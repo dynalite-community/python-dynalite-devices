@@ -1083,6 +1083,130 @@ async def test_reconnect_answer_does_not_ask_levels_again(mock_gateway):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("missed", [None, 4])
+async def test_reconnect_keeps_preset_switch_off(mock_gateway, missed):
+    """Test a preset switch that was turned off, which is not sent to the bus.
+
+    The area is still in that preset, so its answer after a reconnect must not
+    turn the switch on. Only a preset that was missed changes the state.
+    """
+    await _setup_and_reconnect(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
+    switches = mock_gateway.dyn_dev._added_presets[1]
+    await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
+    await switches[1].async_turn_off()
+    assert _presets(mock_gateway) == [(1, 1)]
+    await _reconnect(mock_gateway)
+    mock_gateway.update_dev_func.reset_mock()
+    assert await mock_gateway.answer_preset_queries({1: missed or 1}) == [1, 2]
+    assert not switches[1].is_on
+    assert switches[4].is_on == (missed == 4)
+    updated = [call.args[0] for call in mock_gateway.update_dev_func.mock_calls]
+    assert (switches[4] in updated) == (missed == 4)
+    assert _presets(mock_gateway) == []
+    # Selecting it again turns the switch on
+    await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
+    assert switches[1].is_on
+    assert _presets(mock_gateway) == [(1, 1)]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_updates_preset_switch_added_again(mock_gateway):
+    """Test that a preset switch that was deleted and added again gets its state."""
+    config = {
+        dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+        dyn_const.CONF_AREA: {
+            "1": {dyn_const.CONF_NO_DEFAULT: True, dyn_const.CONF_PRESET: {"1": {}}}
+        },
+    }
+    mock_gateway.configure_dyn_dev(config)
+    assert await mock_gateway.async_setup_dyn_dev()
+    assert await mock_gateway.answer_preset_queries({1: 1}) == [1]
+    assert mock_gateway.dyn_dev.forget_device("dynalite_area_1_preset_1")
+    [device] = mock_gateway.configure_dyn_dev(config)
+    assert not device.is_on
+    await _reconnect(mock_gateway)
+    mock_gateway.reset()
+    dynalite = mock_gateway.dyn_dev._dynalite
+    dynalite.request_area_preset(1, 1, True)
+    assert await mock_gateway.answer_preset_queries({1: 1}) == [1]
+    assert device.is_on
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_reset_drops_queued_packets(mock_gateway_with_delay):
+    """Test that nothing is written to the closed connection after a reset."""
+    mock_gateway = mock_gateway_with_delay
+    await _setup_two_areas(mock_gateway)
+    dynalite = mock_gateway.dyn_dev._dynalite
+    assert dynalite._out_buffer
+    await mock_gateway.dyn_dev.async_reset()
+    assert dynalite._out_buffer == []
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_unfinished_dynet2_frame_is_forgotten_on_reconnect(mock_gateway):
+    """Test noise that looks like DyNet 2 frames just before the connection drops.
+
+    What was read is handled after the disconnect, and starts to wait again.
+    """
+    await _setup_and_reconnect(mock_gateway)
+    mock_gateway.reset()
+    dynalite = mock_gateway.dyn_dev._dynalite
+    press = DynetPacket.select_area_preset_packet(1, 1, 0)
+    with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
+        dynalite._reader.feed_data(
+            bytes(press.msg) + bytes([0xAC, 0x1F] * 3 + [1] * 10)
+        )
+        dynalite._reader.feed_eof()
+        await asyncio.sleep(0.05)
+        assert dynalite._dynet2_wait is not None
+        async with asyncio.timeout(1):
+            while not mock_gateway.dyn_dev.connected:
+                await asyncio.sleep(0.01)
+    assert dynalite._dynet2_wait is None
+    assert _presets(mock_gateway) == [(1, 1)]
+    mock_gateway.reset()
+
+
+@pytest.mark.asyncio
+async def test_command_before_reconnect_does_not_hide_the_next_answer(mock_gateway):
+    """Test that an answer is only ignored on the connection it was asked on."""
+    await _setup_and_reconnect(mock_gateway)
+    mock_gateway.dyn_dev.select_preset(1, 1, 0)
+    await asyncio.sleep(0.01)
+    assert _presets(mock_gateway) == [(1, 1)]
+    mock_gateway.reset()
+    await _reconnect(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({1: 4}) == [1, 2]
+    assert mock_gateway.dyn_dev._added_presets[1][4].is_on
+    assert _presets(mock_gateway) == []
+
+
+@pytest.mark.asyncio
+async def test_command_before_queued_reconnect_query(mock_gateway_with_delay):
+    """Test that the answer is used if the area is asked after the command."""
+    mock_gateway = mock_gateway_with_delay
+    dynalite = mock_gateway.dyn_dev._dynalite
+    dynalite._message_delay = 0
+    await _setup_two_areas(mock_gateway)
+    await asyncio.sleep(0.05)
+    dynalite._message_delay = 60  # hold back the queries
+    await _reconnect(mock_gateway)
+    mock_gateway.reset()
+    mock_gateway.dyn_dev.select_preset(2, 1, 0)
+    dynalite._message_delay = 0
+    dynalite.write()
+    await asyncio.sleep(0.05)
+    # The command got lost, so the area is still in preset 4
+    assert 2 in await mock_gateway.answer_preset_queries({2: 4})
+    assert mock_gateway.dyn_dev._added_presets[2][4].is_on
+    assert _presets(mock_gateway) == [(2, 1)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("area", "preset", "fade"), [(300, 1, 0), (1, 1, 1400)])
 async def test_command_that_does_not_fit(mock_gateway, area, preset, fade):
     """Test that a command that can't be sent does not block the ones after it."""

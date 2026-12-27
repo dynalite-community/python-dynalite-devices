@@ -1,6 +1,7 @@
 """Tests for Dynalite coverss."""
 
 import asyncio
+from unittest.mock import patch
 
 import pytest
 
@@ -470,3 +471,52 @@ async def test_cover_no_channel(mock_gateway):
         and not cover_device.is_closing
     )
     assert cover_device.current_cover_position == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("preset", "position"), [(1, 100), (2, 0)])
+async def test_cover_moving_while_reconnecting(mock_gateway, preset, position):
+    """Test a reconnect while a cover with a channel is opening.
+
+    The position goes on if it still opens, and turns around if it was closed.
+    """
+    devices = mock_gateway.configure_dyn_dev(
+        {
+            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+            dyn_const.CONF_POLL_TIMER: 0.05,
+            dyn_const.CONF_AREA: {
+                "1": {
+                    dyn_const.CONF_TEMPLATE: dyn_const.CONF_TIME_COVER,
+                    dyn_const.CONF_DURATION: 1,
+                    dyn_const.CONF_OPEN_PRESET: 1,
+                    dyn_const.CONF_CLOSE_PRESET: 2,
+                    dyn_const.CONF_STOP_PRESET: 3,
+                    dyn_const.CONF_CHANNEL_COVER: 4,
+                    dyn_const.CONF_CHANNEL: {"4": {}, "5": {}},
+                    dyn_const.CONF_PRESET: {"1": {}, "2": {}, "3": {}},
+                }
+            },
+        },
+        6,
+    )
+    [cover] = [device for device in devices if device.category == "cover"]
+    assert await mock_gateway.async_setup_dyn_dev()
+    assert await mock_gateway.answer_preset_queries({1: 2}) == [1]
+    await cover.async_open_cover()
+    await asyncio.sleep(0.2)
+    mock_gateway.reset()
+    with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
+        await mock_gateway.shutdown()
+        await asyncio.sleep(0.05)
+        await mock_gateway.async_setup_server()
+        await asyncio.sleep(0.2)
+    received = bytes(mock_gateway.in_buffer)
+    for channel, asked in ((4, False), (5, True)):
+        query = DynetPacket.request_channel_level_packet(1, channel).msg
+        assert (query in received) == asked
+    assert await mock_gateway.answer_preset_queries({1: preset}) == [1]
+    assert cover.is_opening == (preset == 1)
+    await asyncio.sleep(1.2)
+    assert cover.current_cover_position == position
+    mock_gateway.update_dev_func.reset_mock()
+    mock_gateway.notification_func.reset_mock()

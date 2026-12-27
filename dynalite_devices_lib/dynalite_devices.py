@@ -135,6 +135,8 @@ class DynaliteDevices:
         self._dynalite = Dynalite(broadcast_func=self.handle_event)
         self._resetting = False
         self._default_presets: dict[int, Any] = {}
+        # The last preset that was selected or reported in each area
+        self._last_presets: dict[int, int] = {}
         self._areas: dict[int, Area] = {}
         self._panels: dict[PanelKey, Panel] = {}
         self._temperature_panels: dict[PanelKey, dict[str, Any]] = {}
@@ -218,7 +220,20 @@ class DynaliteDevices:
                 area, self._area[area][CONF_QUERY_CHANNEL], after_reconnect
             )
             for channel in self._area[area][CONF_CHANNEL]:
+                if after_reconnect and self._is_cover_channel(area, channel):
+                    continue
                 self._dynalite.request_channel_level(area, channel, after_reconnect)
+
+    def _is_cover_channel(self, area: int, channel: int) -> bool:
+        """Return whether a time cover follows the level of a channel.
+
+        It takes any new level as the movement of the cover, and one that is not
+        fading as its end. So asking for it would stop the position of a cover
+        that is still moving. The cover follows the preset of the area as well.
+        """
+        cover = self._added_time_covers.get(area)
+        device = self._added_channels.get(area, {}).get(channel)
+        return cover is not None and device is not None and cover.has_device(device)
 
     def register_rooms(self) -> None:
         """Register the room switches from two normal presets each."""
@@ -362,6 +377,8 @@ class DynaliteDevices:
                 )
                 return False
         del table[area][item]
+        if conf == CONF_PRESET:
+            self._last_presets.pop(area, None)
         if not table[area]:
             del table[area]
         if item not in self._configured_items.get(area, {}).get(conf, set()):
@@ -504,6 +521,11 @@ class DynaliteDevices:
         LOGGER.debug("handle_preset_selection - event=%s", event.data)
         area = event.data[CONF_AREA]
         preset = event.data[CONF_PRESET]
+        if event.is_refresh and preset == self._last_presets.get(area):
+            # Nothing happened while we were away. A preset switch can be off by
+            # now, as that is not sent to the bus, and must not come on again.
+            return
+        self._last_presets[area] = preset
         self.create_preset_if_new(area, preset)
         # Update all the preset devices
         for cur_preset_in_area in self._added_presets[area]:
@@ -676,10 +698,13 @@ class DynaliteDevices:
         """Send a raw Dynet packet to the gateway.
 
         The packet goes through the same internal write path as the library's
-        own sends, so it is queued and throttled the same way. Like those sends,
-        it never raises: a packet written before the connection is up, or while
-        reconnecting, is queued and sent once connected; a packet written after
-        async_reset goes to the closed connection and is dropped.
+        own sends, so it is queued and throttled the same way. A packet written
+        before the connection is up, or while reconnecting, is queued and sent
+        once connected, unless reconnecting takes so long that it is dropped as
+        stale. A packet written after async_reset goes to the closed connection
+        and is dropped.
+
+        Raise ValueError if the packet has a value that does not fit in a byte.
         """
         self._dynalite.write(packet)
 

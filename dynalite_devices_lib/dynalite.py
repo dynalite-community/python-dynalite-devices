@@ -187,6 +187,7 @@ class Dynalite:
                 return  # stop loop
             self.drop_stale_packets()
             self._forget_queries()
+            self._cancel_dynet2_wait()
             # A new connection starts a new stream, so a partial packet left
             # over from the old one can never be completed
             if self._in_buffer:
@@ -546,6 +547,7 @@ class Dynalite:
     async def async_reset(self) -> None:
         """Close sockets and timers."""
         self._resetting = True
+        self._out_buffer = []
         # Close the connection so a reader blocked on a quiet bus wakes up
         if self._writer:
             self._writer.close()
