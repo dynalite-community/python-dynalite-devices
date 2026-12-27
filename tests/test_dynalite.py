@@ -689,11 +689,11 @@ async def test_dynalite_dynet2_wait_cancelled_on_disconnect(
     assert dynalite._dynet2_wait is None
 
 
-async def _setup_two_areas(mock_gateway):
+async def _setup_two_areas(mock_gateway, active=dyn_const.ACTIVE_INIT):
     """Set up two areas that are asked for their preset when connecting."""
     mock_gateway.configure_dyn_dev(
         {
-            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+            dyn_const.CONF_ACTIVE: active,
             dyn_const.CONF_AREA: {"1": {}, "2": {}},
         },
         4,
@@ -1239,3 +1239,24 @@ async def test_query_that_does_not_fit(mock_gateway, caplog):
     await mock_gateway.check_writes([DynetPacket.request_area_preset_packet(1, 1)])
     assert caplog.text.count("Not sending a query") == 1
     await mock_gateway.check_single_update(None)
+
+
+async def _reconnect_late(mock_gateway, while_disconnected):
+    """Reconnect after so long that commands are not wanted any more."""
+    with patch("dynalite_devices_lib.dynalite.QUEUED_PACKET_TIMEOUT", -1):
+        await _reconnect(mock_gateway, while_disconnected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", [False, dyn_const.ACTIVE_INIT])
+async def test_request_during_long_disconnect_notifies(mock_gateway, active):
+    """Test that a preset asked for while disconnected is not forgotten."""
+    await _setup_two_areas(mock_gateway, active)
+    await mock_gateway.answer_preset_queries({})
+    _presets(mock_gateway)
+    await _reconnect_late(
+        mock_gateway, lambda: mock_gateway.dyn_dev.request_area_preset(1, 1)
+    )
+    refreshed = [1, 2] if active else []
+    assert await mock_gateway.answer_preset_queries({1: 3, 2: 3}) == [1, *refreshed]
+    assert _presets(mock_gateway) == [(1, 3)]

@@ -389,18 +389,25 @@ class Dynalite:
             self._loop.call_soon(self.receive)
 
     def drop_stale_packets(self) -> None:
-        """Drop packets that were queued too long ago to still be wanted.
+        """Drop commands that were queued too long ago to still be wanted.
 
         Commands queued while the gateway was unreachable would otherwise all
         be sent on reconnect, however late. Lights changing, or a lock or gate
         operating, minutes after someone asked is worse than not at all.
+
+        A query does no harm when it is late, and the application still waits
+        for its answer, so those are kept.
 
         The queries that followed an earlier reconnect are dropped as well,
         because everything is asked again now.
         """
         self._out_buffer = [item for item in self._out_buffer if not item[2]]
         cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
-        fresh = [item for item in self._out_buffer if item[1] >= cutoff]
+        fresh = [
+            item
+            for item in self._out_buffer
+            if item[1] >= cutoff or self._query_key(item[0]) is not None
+        ]
         dropped = len(self._out_buffer) - len(fresh)
         if dropped:
             LOGGER.warning(
