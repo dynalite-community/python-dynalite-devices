@@ -1337,6 +1337,32 @@ async def test_dropped_command_is_corrected_after_two_disconnects(
 
 
 @pytest.mark.asyncio
+async def test_dropped_command_does_not_ask_a_dead_channel_forever(mock_gateway):
+    """Test that an area with a channel that never answers is not asked again."""
+    channels = await _setup_channels(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.05):
+        await _reconnect_late(
+            mock_gateway, lambda: dyn_dev.set_channel_level(1, 1, 1.0, 0)
+        )
+    await mock_gateway.check_writes(
+        [
+            DynetPacket.request_area_preset_packet(1, 1),
+            DynetPacket.request_channel_level_packet(1, 1),
+            DynetPacket.request_channel_level_packet(1, 2),
+        ]
+    )
+    # Channel 2 is missing
+    await mock_gateway.receive(DynetPacket.report_channel_level_packet(1, 1, 0, 0))
+    assert channels[1].level == 0
+    await asyncio.sleep(0.05)
+    for _ in range(2):
+        await _reconnect(mock_gateway)
+        await mock_gateway.check_writes([])
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
 async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
     """Test that a level asked for before a command doesn't undo it."""
     gateway = mock_gateway_with_delay

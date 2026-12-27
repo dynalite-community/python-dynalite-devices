@@ -402,9 +402,15 @@ class Dynalite:
         The queries that followed an earlier reconnect are dropped as well,
         because everything is asked again now.
         """
-        # The areas that did not answer on the last connection are not right yet
-        self._dropped_areas.update(area for area, _ in self._refresh_queries)
-        cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
+        now = time.monotonic()
+        # The areas whose answer got lost with the connection are not right yet.
+        # One that had the time to answer never will, so don't keep asking it.
+        self._dropped_areas.update(
+            area
+            for (area, _), deadline in self._refresh_queries.items()
+            if now < deadline
+        )
+        cutoff = now - QUEUED_PACKET_TIMEOUT
         fresh = []
         dropped = 0
         for item in self._out_buffer:
