@@ -698,10 +698,13 @@ class DynaliteDevices:
         """Send a raw Dynet packet to the gateway.
 
         The packet goes through the same internal write path as the library's
-        own sends, so it is queued and throttled the same way. Like those sends,
-        it never raises: a packet written before the connection is up, or while
-        reconnecting, is queued and sent once connected; a packet written after
-        async_reset goes to the closed connection and is dropped.
+        own sends, so it is queued and throttled the same way. A packet written
+        before the connection is up, or while reconnecting, is queued and sent
+        once connected, unless reconnecting takes so long that it is dropped as
+        stale. A packet written after async_reset goes to the closed connection
+        and is dropped.
+
+        Raise ValueError if the packet has a value that does not fit in a byte.
         """
         self._dynalite.write(packet)
 
