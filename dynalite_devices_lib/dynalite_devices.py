@@ -819,9 +819,14 @@ class DynaliteDevices:
                 device.set_level(0)
             self.update_device(device)
         self.get_area(area).preset_recalled(preset)
-        # If active is set to full, query all channels in the area. After a
-        # reconnect they are asked for anyway.
-        if self._active == ACTIVE_ON and not event.is_refresh:
+        # If active is set to full, query all channels in the area after a
+        # preset was selected. A report only answers a query for the preset,
+        # so nothing changed, and the startup and reconnect queries ask for
+        # the levels anyway.
+        if (
+            self._active == ACTIVE_ON
+            and event.data.get(CONF_ACTION) != CONF_ACTION_REPORT
+        ):
             for channel in self._area.get(area, {}).get(CONF_CHANNEL, {}):
                 self.request_channel_level(area, channel)
 
