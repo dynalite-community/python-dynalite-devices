@@ -76,6 +76,9 @@ class Dynalite:
         self._outdated_queries: set[QueryKey] = set()
         # The last command for the level of each channel
         self._level_commands: dict[QueryKey, DynetPacket] = {}
+        # Areas with a command that was dropped, so their state is not what the
+        # application thinks
+        self._dropped_areas: set[int] = set()
         self._last_sent = 0.0
         self._message_delay = MESSAGE_DELAY  # public for testing
         self._reader: asyncio.StreamReader | None = None
@@ -401,14 +404,21 @@ class Dynalite:
         The queries that followed an earlier reconnect are dropped as well,
         because everything is asked again now.
         """
-        self._out_buffer = [item for item in self._out_buffer if not item[2]]
+        # The areas that did not answer on the last connection are not right yet
+        self._dropped_areas.update(area for area, _ in self._refresh_queries)
         cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
-        fresh = [
-            item
-            for item in self._out_buffer
-            if item[1] >= cutoff or self._query_key(item[0]) is not None
-        ]
-        dropped = len(self._out_buffer) - len(fresh)
+        fresh = []
+        dropped = 0
+        for item in self._out_buffer:
+            packet, queued_at, is_refresh = item
+            is_query = self._query_key(packet) is not None
+            if not is_refresh and (is_query or queued_at >= cutoff):
+                fresh.append(item)
+                continue
+            # The state of the area is wrong until it is asked for
+            self._dropped_areas.add(packet.area)
+            if not is_refresh:
+                dropped += 1
         if dropped:
             LOGGER.warning(
                 "Dropped %d Dynet packet(s) queued more than %s seconds ago "
@@ -417,6 +427,11 @@ class Dynalite:
                 QUEUED_PACKET_TIMEOUT,
             )
         self._out_buffer = fresh
+
+    def take_dropped_areas(self) -> set[int]:
+        """Return the areas with a dropped command since the last time."""
+        areas, self._dropped_areas = self._dropped_areas, set()
+        return areas
 
     def _forget_queries(self) -> None:
         """Forget the queries of the last connection, which can't be answered now.
