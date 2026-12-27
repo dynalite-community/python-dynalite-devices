@@ -508,12 +508,39 @@ class Dynalite:
             return False
         return time.monotonic() < self._refresh_queries.pop(key, 0.0)
 
+    def _is_waiting(self, query: DynetPacket) -> bool:
+        """Return whether the same query of the application still has to be sent.
+
+        If a command for the area was given after it, its answer would be out of
+        date. Then it is removed, for the new one to take its place at the end.
+        """
+        if self._query_key(query) is None:
+            return False
+        command_since = False
+        for index in reversed(range(len(self._out_buffer))):
+            packet, _, is_refresh = self._out_buffer[index]
+            if is_refresh:
+                continue
+            if packet.raw_msg == query.raw_msg:
+                if command_since:
+                    del self._out_buffer[index]
+                return not command_since
+            if packet.area == query.area and self._query_key(packet) is None:
+                command_since = True
+        return False
+
     def _write_query(self, packet: DynetPacket, is_refresh: bool = False) -> None:
         """Write a query, or skip it if it does not fit in a packet.
 
         The library sends queries on its own for everything in the config, so one
         for an area or channel that can't exist must not stop the setup.
+
+        The same query is only waiting once, or a long time without a connection
+        could leave so many that a command after it has to wait for minutes.
         """
+        if not is_refresh and self._is_waiting(packet):
+            LOGGER.debug("Not sending a query that is waiting already: %s", packet)
+            return
         try:
             self.write(packet, is_refresh)
         except ValueError as err:

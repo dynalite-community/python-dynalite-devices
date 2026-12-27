@@ -877,8 +877,9 @@ async def test_raw_request_before_reconnect_answer_notifies_once(mock_gateway):
 async def test_unanswered_request_is_forgotten_on_reconnect(mock_gateway):
     """Test that a request from before a reconnect does not claim an answer after."""
     await _setup_two_areas(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
     mock_gateway.dyn_dev.request_area_preset(1, None)
-    assert await mock_gateway.answer_preset_queries({}) == [1, 2, 1]
+    assert await mock_gateway.answer_preset_queries({}) == [1]
     await _reconnect(mock_gateway)
     assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 2]
     assert _presets(mock_gateway) == []
@@ -1381,3 +1382,60 @@ async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
     )
     assert channels[1].level == 1
     _presets(gateway)
+
+
+@pytest.mark.asyncio
+async def test_same_request_waits_once(mock_gateway):
+    """Test that asking again and again while disconnected is sent once."""
+    await _setup_channels(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+
+    def poll():
+        for _ in range(10):
+            dyn_dev.request_channel_level(1, 2)
+            dyn_dev.request_channel_level(1, 1)
+            dyn_dev.request_area_preset(1, 1)
+            dyn_dev.request_area_preset(2, 1)
+
+    await _reconnect(mock_gateway, poll)
+    expected = [
+        DynetPacket.request_channel_level_packet(1, 2),
+        DynetPacket.request_channel_level_packet(1, 1),
+        DynetPacket.request_area_preset_packet(1, 1),
+        DynetPacket.request_area_preset_packet(2, 1),
+    ]
+    await mock_gateway.check_writes(expected)
+    # It is not waiting any more
+    mock_gateway.reset()
+    dyn_dev.request_area_preset(1, 1)
+    await mock_gateway.check_writes([expected[2]])
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_request_after_command_is_sent_after_it(mock_gateway):
+    """Test that a waiting request from before a command does not replace a new one."""
+    await _setup_two_areas(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+
+    def request_command_request():
+        dyn_dev.request_area_preset(1, 1)
+        dyn_dev.request_area_preset(2, 1)
+        dyn_dev.select_preset(1, 3, 0)
+        dyn_dev.request_area_preset(1, 1)
+        dyn_dev.request_area_preset(2, 1)
+
+    await _reconnect(mock_gateway, request_command_request)
+    await asyncio.sleep(0.01)
+    assert mock_gateway.in_buffer == b"".join(
+        packet.msg
+        for packet in (
+            DynetPacket.request_area_preset_packet(2, 1),
+            DynetPacket.select_area_preset_packet(1, 3, 0),
+            DynetPacket.request_area_preset_packet(1, 1),
+        )
+    )
+    mock_gateway.reset()
+    assert _presets(mock_gateway) == [(1, 3)]
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 3))
+    assert _presets(mock_gateway) == [(1, 3)]
