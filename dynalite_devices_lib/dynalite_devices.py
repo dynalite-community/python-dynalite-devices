@@ -513,8 +513,9 @@ class DynaliteDevices:
             else:
                 device.set_level(0)
             self.update_device(device)
-        # If active is set to full, query all channels in the area
-        if self._active == ACTIVE_ON:
+        # If active is set to full, query all channels in the area. After a
+        # reconnect they are asked for anyway.
+        if self._active == ACTIVE_ON and not event.is_refresh:
             for channel in self._area[area].get(CONF_CHANNEL, {}):
                 self.request_channel_level(area, channel)
 
