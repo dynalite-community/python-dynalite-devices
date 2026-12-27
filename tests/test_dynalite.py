@@ -1364,6 +1364,25 @@ async def test_dropped_command_does_not_ask_a_dead_channel_forever(mock_gateway)
 
 
 @pytest.mark.asyncio
+async def test_dropped_command_is_corrected_after_long_second_disconnect(mock_gateway):
+    """Test that time without a connection doesn't count as time to answer."""
+    await _setup_two_areas(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.4):
+        await _reconnect_late(mock_gateway, lambda: dyn_dev.select_preset(1, 1, 0))
+        # The connection is lost before the answer, for longer than an answer takes
+        assert await mock_gateway.answer_preset_queries({}) == [1]
+        with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
+            await mock_gateway.shutdown()
+            await asyncio.sleep(0.5)
+            await mock_gateway.async_setup_server()
+            await asyncio.sleep(0.2)
+    assert await mock_gateway.answer_preset_queries({1: 4}) == [1]
+    assert dyn_dev._added_presets[1][4].is_on
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
 async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
     """Test that a level asked for before a command doesn't undo it."""
     gateway = mock_gateway_with_delay

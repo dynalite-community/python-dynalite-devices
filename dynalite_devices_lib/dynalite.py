@@ -173,6 +173,7 @@ class Dynalite:
                 return  # stop loop
             self._reader = None
             self._writer = None
+            self._keep_unanswered_areas()
             self.broadcast(DynetEvent(event_type=EVENT_DISCONNECTED))
             await asyncio.sleep(CONNECTION_RETRY_DELAY)  # Don't overload the network
             while not await self.connect_internal(host, port):
@@ -402,15 +403,7 @@ class Dynalite:
         The queries that followed an earlier reconnect are dropped as well,
         because everything is asked again now.
         """
-        now = time.monotonic()
-        # The areas whose answer got lost with the connection are not right yet.
-        # One that had the time to answer never will, so don't keep asking it.
-        self._dropped_areas.update(
-            area
-            for (area, _), deadline in self._refresh_queries.items()
-            if now < deadline
-        )
-        cutoff = now - QUEUED_PACKET_TIMEOUT
+        cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
         fresh = []
         dropped = 0
         for item in self._out_buffer:
@@ -431,6 +424,19 @@ class Dynalite:
                 QUEUED_PACKET_TIMEOUT,
             )
         self._out_buffer = fresh
+
+    def _keep_unanswered_areas(self) -> None:
+        """Ask the areas whose answer got lost with the connection again.
+
+        One that had the time to answer never will, so don't keep asking it. The
+        time without a connection doesn't count, so this is for when it is lost.
+        """
+        now = time.monotonic()
+        self._dropped_areas.update(
+            area
+            for (area, _), deadline in self._refresh_queries.items()
+            if now < deadline
+        )
 
     def take_dropped_areas(self) -> set[int]:
         """Return the areas with a dropped command since the last time."""
