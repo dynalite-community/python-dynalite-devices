@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-import time
 from typing import Any
 
 from .config import DynaliteConfig
@@ -52,10 +51,8 @@ from .const import (
     EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
     LOGGER,
-    MESSAGE_DELAY,
     NOTIFICATION_PACKET,
     NOTIFICATION_PRESET,
-    REPORT_TIMEOUT,
 )
 from .cover import DynaliteTimeCoverDevice, DynaliteTimeCoverWithTiltDevice
 from .dynalite import Dynalite
@@ -126,10 +123,6 @@ class DynaliteDevices:
         self._notification_func = notification_func
         self._configured = False
         self.connected = False  # public
-        # Areas that were asked for their preset after a reconnect and did not
-        # answer yet, and until when an answer still counts as one
-        self._awaited_reports: set[int] = set()
-        self._await_reports_until = 0.0
         self._was_disconnected = False
         self._added_presets: dict[int, Any] = {}
         self._added_channels: dict[int, Any] = {}
@@ -430,7 +423,6 @@ class DynaliteDevices:
                 # Things may have changed while we couldn't hear the bus
                 self._was_disconnected = False
                 self.request_area_states(after_reconnect=True)
-                self._await_reports()
         elif event.event_type == EVENT_DISCONNECTED:
             LOGGER.debug("Received DISCONNECTED message")
             self.connected = False
@@ -441,7 +433,7 @@ class DynaliteDevices:
             LOGGER.debug("Received PRESET message")
             assert event.data
             self.handle_preset_selection(event)
-            if self._is_awaited_report(event):
+            if event.is_refresh:
                 return
             self.send_notification(
                 DynaliteNotification(
@@ -467,37 +459,6 @@ class DynaliteDevices:
                     NOTIFICATION_PACKET, {NOTIFICATION_PACKET: event.data[EVENT_PACKET]}
                 )
             )
-
-    def _await_reports(self) -> None:
-        """Expect the areas to answer the queries that follow a reconnect.
-
-        Any that are still expected are from the last connection. They are not
-        forgotten when that is lost, as what was read before may be handled later.
-        """
-        self._awaited_reports = set()
-        if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
-            return
-        self._awaited_reports = set(self._area)
-        queries = sum(1 + len(area[CONF_CHANNEL]) for area in self._area.values())
-        self._await_reports_until = (
-            time.monotonic() + queries * MESSAGE_DELAY + REPORT_TIMEOUT
-        )
-
-    def _is_awaited_report(self, event: DynetEvent) -> bool:
-        """Return whether this is an area's answer to the query after a reconnect.
-
-        Nobody selected a preset then, so the application is not notified. If it
-        asks as well, the area answers both queries, so one answer is left for it.
-        """
-        assert event.data
-        area = event.data[CONF_AREA]
-        if (
-            event.data.get(CONF_ACTION) != CONF_ACTION_REPORT
-            or area not in self._awaited_reports
-        ):
-            return False
-        self._awaited_reports.remove(area)
-        return time.monotonic() < self._await_reports_until
 
     def ensure_area(self, area: int) -> None:
         """Configure a default area if it is not yet in config."""
