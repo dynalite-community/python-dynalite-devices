@@ -135,6 +135,8 @@ class DynaliteDevices:
         self._dynalite = Dynalite(broadcast_func=self.handle_event)
         self._resetting = False
         self._default_presets: dict[int, Any] = {}
+        # The last preset that was selected or reported in each area
+        self._last_presets: dict[int, int] = {}
         self._areas: dict[int, Area] = {}
         self._panels: dict[PanelKey, Panel] = {}
         self._temperature_panels: dict[PanelKey, dict[str, Any]] = {}
@@ -362,6 +364,8 @@ class DynaliteDevices:
                 )
                 return False
         del table[area][item]
+        if conf == CONF_PRESET:
+            self._last_presets.pop(area, None)
         if not table[area]:
             del table[area]
         if item not in self._configured_items.get(area, {}).get(conf, set()):
@@ -504,6 +508,11 @@ class DynaliteDevices:
         LOGGER.debug("handle_preset_selection - event=%s", event.data)
         area = event.data[CONF_AREA]
         preset = event.data[CONF_PRESET]
+        if event.is_refresh and preset == self._last_presets.get(area):
+            # Nothing happened while we were away. A preset switch can be off by
+            # now, as that is not sent to the bus, and must not come on again.
+            return
+        self._last_presets[area] = preset
         self.create_preset_if_new(area, preset)
         # Update all the preset devices
         for cur_preset_in_area in self._added_presets[area]:

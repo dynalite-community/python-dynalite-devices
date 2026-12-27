@@ -1083,6 +1083,58 @@ async def test_reconnect_answer_does_not_ask_levels_again(mock_gateway):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("missed", [None, 4])
+async def test_reconnect_keeps_preset_switch_off(mock_gateway, missed):
+    """Test a preset switch that was turned off, which is not sent to the bus.
+
+    The area is still in that preset, so its answer after a reconnect must not
+    turn the switch on. Only a preset that was missed changes the state.
+    """
+    await _setup_and_reconnect(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
+    switches = mock_gateway.dyn_dev._added_presets[1]
+    await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
+    await switches[1].async_turn_off()
+    assert _presets(mock_gateway) == [(1, 1)]
+    await _reconnect(mock_gateway)
+    mock_gateway.update_dev_func.reset_mock()
+    assert await mock_gateway.answer_preset_queries({1: missed or 1}) == [1, 2]
+    assert not switches[1].is_on
+    assert switches[4].is_on == (missed == 4)
+    updated = [call.args[0] for call in mock_gateway.update_dev_func.mock_calls]
+    assert (switches[4] in updated) == (missed == 4)
+    assert _presets(mock_gateway) == []
+    # Selecting it again turns the switch on
+    await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
+    assert switches[1].is_on
+    assert _presets(mock_gateway) == [(1, 1)]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_updates_preset_switch_added_again(mock_gateway):
+    """Test that a preset switch that was deleted and added again gets its state."""
+    config = {
+        dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+        dyn_const.CONF_AREA: {
+            "1": {dyn_const.CONF_NO_DEFAULT: True, dyn_const.CONF_PRESET: {"1": {}}}
+        },
+    }
+    mock_gateway.configure_dyn_dev(config)
+    assert await mock_gateway.async_setup_dyn_dev()
+    assert await mock_gateway.answer_preset_queries({1: 1}) == [1]
+    assert mock_gateway.dyn_dev.forget_device("dynalite_area_1_preset_1")
+    [device] = mock_gateway.configure_dyn_dev(config)
+    assert not device.is_on
+    await _reconnect(mock_gateway)
+    mock_gateway.reset()
+    dynalite = mock_gateway.dyn_dev._dynalite
+    dynalite.request_area_preset(1, 1, True)
+    assert await mock_gateway.answer_preset_queries({1: 1}) == [1]
+    assert device.is_on
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("area", "preset", "fade"), [(300, 1, 0), (1, 1, 1400)])
 async def test_command_that_does_not_fit(mock_gateway, area, preset, fade):
     """Test that a command that can't be sent does not block the ones after it."""
