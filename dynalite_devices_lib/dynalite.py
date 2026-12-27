@@ -212,14 +212,12 @@ class Dynalite:
         """Set the level of a channel."""
         packet = DynetPacket.set_channel_level_packet(area, channel, level, fade)
         self.write(packet)
-        # The level is known now, and asking for it during the fade would give
-        # one that is halfway
+        # The level is known now. A query that still waits would give the level
+        # from before the command, or one that is halfway the fade.
         key = (area, channel)
         self._level_commands[key] = packet
         self._out_buffer = [
-            item
-            for item in self._out_buffer
-            if not (item[2] and self._query_key(item[0]) == key)
+            item for item in self._out_buffer if self._query_key(item[0]) != key
         ]
         self._command_given(key)
         broadcast_data = {

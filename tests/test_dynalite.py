@@ -1334,3 +1334,24 @@ async def test_dropped_command_is_corrected_after_two_disconnects(
     await _reconnect(gateway)
     assert await gateway.answer_preset_queries({}) == []
     _presets(gateway)
+
+
+@pytest.mark.asyncio
+async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
+    """Test that a level asked for before a command doesn't undo it."""
+    gateway = mock_gateway_with_delay
+    channels = await _setup_channels(gateway, False)
+    dyn_dev = gateway.dyn_dev
+    dyn_dev._dynalite._last_sent = time.time()
+    dyn_dev.request_channel_level(1, 1)
+    dyn_dev.request_channel_level(1, 2)
+    dyn_dev.set_channel_level(1, 1, 1.0, 0)
+    await asyncio.sleep(0.5)
+    await gateway.check_writes(
+        [
+            DynetPacket.request_channel_level_packet(1, 2),
+            DynetPacket.set_channel_level_packet(1, 1, 1.0, 0),
+        ]
+    )
+    assert channels[1].level == 1
+    _presets(gateway)
