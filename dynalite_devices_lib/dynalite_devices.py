@@ -220,7 +220,20 @@ class DynaliteDevices:
                 area, self._area[area][CONF_QUERY_CHANNEL], after_reconnect
             )
             for channel in self._area[area][CONF_CHANNEL]:
+                if after_reconnect and self._is_cover_channel(area, channel):
+                    continue
                 self._dynalite.request_channel_level(area, channel, after_reconnect)
+
+    def _is_cover_channel(self, area: int, channel: int) -> bool:
+        """Return whether a time cover follows the level of a channel.
+
+        It takes any new level as the movement of the cover, and one that is not
+        fading as its end. So asking for it would stop the position of a cover
+        that is still moving. The cover follows the preset of the area as well.
+        """
+        cover = self._added_time_covers.get(area)
+        device = self._added_channels.get(area, {}).get(channel)
+        return cover is not None and device is not None and cover.has_device(device)
 
     def register_rooms(self) -> None:
         """Register the room switches from two normal presets each."""
