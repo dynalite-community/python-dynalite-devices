@@ -85,8 +85,10 @@ class DynaliteConfig:
             self.active = temp_active
         self.poll_timer = config.get(CONF_POLL_TIMER, 1.0)
         self.default_fade = config.get(CONF_DEFAULT, {}).get(CONF_FADE, 0)
+        # None when not set, so each area can ask one of its own channels
+        user_query_channel = config.get(CONF_DEFAULT, {}).get(CONF_QUERY_CHANNEL)
         self.default_query_channel = int(
-            config.get(CONF_DEFAULT, {}).get(CONF_QUERY_CHANNEL, DEFAULT_QUERY_CHANNEL)
+            DEFAULT_QUERY_CHANNEL if user_query_channel is None else user_query_channel
         )
         # create the templates
         config_templates = config.get(CONF_TEMPLATE, {})
@@ -116,7 +118,7 @@ class DynaliteConfig:
                 area,
                 area_config,
                 self.default_fade,
-                self.default_query_channel,
+                None if user_query_channel is None else self.default_query_channel,
                 templates,
                 self.default_presets,
             )
@@ -165,9 +167,14 @@ class DynaliteConfig:
     def _area_to_dict(area: AreaConfig) -> dict[str, Any]:
         """Return the settings of an area as in the dict configuration."""
         result: dict[str, Any] = {
-            **_without_none({CONF_NAME: area.name, CONF_FADE: area.fade}),
+            **_without_none(
+                {
+                    CONF_NAME: area.name,
+                    CONF_FADE: area.fade,
+                    CONF_QUERY_CHANNEL: area.query_channel,
+                }
+            ),
             CONF_NO_DEFAULT: True,
-            CONF_QUERY_CHANNEL: area.query_channel,
             CONF_PRESET: {
                 number: _without_none({CONF_NAME: preset.name, CONF_FADE: preset.fade})
                 for number, preset in area.presets.items()
@@ -282,17 +289,19 @@ class DynaliteConfig:
         area: int,
         area_config: dict[str, Any],
         default_fade: float,
-        default_query_channel: int,
+        default_query_channel: int | None,
         templates: dict[str, dict[str, str | int]],
         default_presets: dict[int, Any],
     ) -> dict[str, Any]:
-        """Return the configuration of an area."""
+        """Return the configuration of an area.
+
+        A preset query names a channel, and only a device with that channel in
+        the area answers. So unless set, the query channel is the lowest
+        channel of the area, or the default one if it has none.
+        """
         result = {
             CONF_NAME: area_config.get(CONF_NAME, f"Area {area}"),
             CONF_FADE: area_config.get(CONF_FADE, default_fade),
-            CONF_QUERY_CHANNEL: int(
-                area_config.get(CONF_QUERY_CHANNEL, default_query_channel)
-            ),
         }
         for conf in [CONF_TEMPLATE, CONF_AREA_OVERRIDE]:
             if conf in area_config:
@@ -349,4 +358,13 @@ class DynaliteConfig:
                     area_presets[preset] = default_presets[preset]
         result[CONF_PRESET] = area_presets
         result[CONF_CHANNEL] = area_channels
+        if CONF_QUERY_CHANNEL in area_config:
+            query_channel = int(area_config[CONF_QUERY_CHANNEL])
+        elif default_query_channel is not None:
+            query_channel = default_query_channel
+        elif area_channels:
+            query_channel = min(area_channels)
+        else:
+            query_channel = DEFAULT_QUERY_CHANNEL
+        result[CONF_QUERY_CHANNEL] = query_channel
         return result
