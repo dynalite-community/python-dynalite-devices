@@ -37,16 +37,39 @@ async def test_startup_asks_each_level_once(mock_gateway):
 
 
 @pytest.mark.asyncio
-async def test_preset_request_does_not_ask_levels(mock_gateway):
-    """Test that asking an area for its preset does not ask for its levels."""
+async def test_preset_request_asks_levels_only_if_changed(mock_gateway):
+    """Test that a preset request asks for levels only if the preset changed."""
     await start(mock_gateway, active_config(dyn_const.ACTIVE_ON), 2)
     await sent(mock_gateway)  # the queries at startup
     await mock_gateway.receive(DynetPacket.report_area_preset_packet(12, 1))
     mock_gateway.dyn_dev.request_area_preset(12, 1)
     assert await sent(mock_gateway) == ["1c0c00630000ff76"]
-    await mock_gateway.receive(DynetPacket.report_area_preset_packet(12, 4))
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(12, 1))
     assert await sent(mock_gateway) == []
+    mock_gateway.dyn_dev.request_area_preset(12, 1)
+    assert await sent(mock_gateway) == ["1c0c00630000ff76"]
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(12, 4))
+    assert await sent(mock_gateway) == LEVEL_QUERIES
     assert mock_gateway.dyn_dev._added_presets[12][4].is_on
+    ignore_callbacks(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_missed_preset_change_asks_levels(mock_gateway):
+    """Test that a report of a preset we missed asks for the levels again."""
+    devices = await start(mock_gateway, active_config(dyn_const.ACTIVE_ON), 2)
+    await sent(mock_gateway)  # the queries at startup
+    # The area is known to be off
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(12, 4))
+    await mock_gateway.receive(DynetPacket.report_channel_level_packet(12, 1, 0, 0))
+    assert devices["channel_1"].brightness == 0
+    # Preset 1 is selected without us seeing it, then the area is asked
+    mock_gateway.dyn_dev.request_area_preset(12, 1)
+    assert await sent(mock_gateway) == ["1c0c00630000ff76"]
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(12, 1))
+    assert await sent(mock_gateway) == LEVEL_QUERIES
+    await mock_gateway.receive(DynetPacket.report_channel_level_packet(12, 1, 1, 1))
+    assert devices["channel_1"].brightness == 255
     ignore_callbacks(mock_gateway)
 
 

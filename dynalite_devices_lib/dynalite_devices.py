@@ -808,6 +808,7 @@ class DynaliteDevices:
             # Nothing happened while we were away. A preset switch can be off by
             # now, as that is not sent to the bus, and must not come on again.
             return
+        last_preset = self._last_presets.get(area)
         self._last_presets[area] = preset
         self.create_preset_if_new(area, preset)
         # Update all the preset devices
@@ -820,12 +821,17 @@ class DynaliteDevices:
             self.update_device(device)
         self.get_area(area).preset_recalled(preset)
         # If active is set to full, query all channels in the area after a
-        # preset was selected. A report only answers a query for the preset,
-        # so nothing changed, and the startup and reconnect queries ask for
-        # the levels anyway.
-        if (
-            self._active == ACTIVE_ON
-            and event.data.get(CONF_ACTION) != CONF_ACTION_REPORT
+        # preset was selected, or when a report shows a preset other than the
+        # last known one (a change we missed). The first report and the
+        # reconnect answers don't ask, as the startup and reconnect queries
+        # ask for the levels anyway.
+        if self._active == ACTIVE_ON and (
+            event.data.get(CONF_ACTION) != CONF_ACTION_REPORT
+            or (
+                not event.is_refresh
+                and last_preset is not None
+                and preset != last_preset
+            )
         ):
             for channel in self._area.get(area, {}).get(CONF_CHANNEL, {}):
                 self.request_channel_level(area, channel)

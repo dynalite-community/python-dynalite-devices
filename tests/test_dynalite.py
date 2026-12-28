@@ -1085,10 +1085,15 @@ async def test_reconnect_answer_does_not_ask_levels_again(mock_gateway):
     assert [bytes(mock_gateway.in_buffer).count(q) for q in queries] == [1, 1]
     assert await mock_gateway.answer_preset_queries({1: 1}) == [1]
     assert bytes(mock_gateway.in_buffer) == b""
-    # Nor does any other report, as it only answers a query
+    # A report of another preset asks for them, as we missed a change
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    assert [bytes(mock_gateway.in_buffer).count(q) for q in queries] == [1, 1]
+    assert _presets(mock_gateway) == [(1, 4)]
+    mock_gateway.reset()
+    # A report of the same preset does not
     await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
     assert bytes(mock_gateway.in_buffer) == b""
-    assert _presets(mock_gateway) == [(1, 4)]
+    _presets(mock_gateway)
     # A preset selected on the bus asks for them
     await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
     assert [bytes(mock_gateway.in_buffer).count(q) for q in queries] == [1, 1]
