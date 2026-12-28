@@ -3,6 +3,7 @@
 import asyncio
 import errno
 import socket
+import time
 from unittest.mock import Mock, patch
 
 import pytest
@@ -689,11 +690,11 @@ async def test_dynalite_dynet2_wait_cancelled_on_disconnect(
     assert dynalite._dynet2_wait is None
 
 
-async def _setup_two_areas(mock_gateway):
+async def _setup_two_areas(mock_gateway, active=dyn_const.ACTIVE_INIT):
     """Set up two areas that are asked for their preset when connecting."""
     mock_gateway.configure_dyn_dev(
         {
-            dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+            dyn_const.CONF_ACTIVE: active,
             dyn_const.CONF_AREA: {"1": {}, "2": {}},
         },
         4,
@@ -876,8 +877,9 @@ async def test_raw_request_before_reconnect_answer_notifies_once(mock_gateway):
 async def test_unanswered_request_is_forgotten_on_reconnect(mock_gateway):
     """Test that a request from before a reconnect does not claim an answer after."""
     await _setup_two_areas(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == [1, 2]
     mock_gateway.dyn_dev.request_area_preset(1, None)
-    assert await mock_gateway.answer_preset_queries({}) == [1, 2, 1]
+    assert await mock_gateway.answer_preset_queries({}) == [1]
     await _reconnect(mock_gateway)
     assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 2]
     assert _presets(mock_gateway) == []
@@ -1239,3 +1241,220 @@ async def test_query_that_does_not_fit(mock_gateway, caplog):
     await mock_gateway.check_writes([DynetPacket.request_area_preset_packet(1, 1)])
     assert caplog.text.count("Not sending a query") == 1
     await mock_gateway.check_single_update(None)
+
+
+async def _reconnect_late(mock_gateway, while_disconnected):
+    """Reconnect after so long that commands are not wanted any more."""
+    with patch("dynalite_devices_lib.dynalite.QUEUED_PACKET_TIMEOUT", -1):
+        await _reconnect(mock_gateway, while_disconnected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", [False, dyn_const.ACTIVE_INIT])
+async def test_request_during_long_disconnect_notifies(mock_gateway, active):
+    """Test that a preset asked for while disconnected is not forgotten."""
+    await _setup_two_areas(mock_gateway, active)
+    await mock_gateway.answer_preset_queries({})
+    _presets(mock_gateway)
+    await _reconnect_late(
+        mock_gateway, lambda: mock_gateway.dyn_dev.request_area_preset(1, 1)
+    )
+    refreshed = [1, 2] if active else []
+    assert await mock_gateway.answer_preset_queries({1: 3, 2: 3}) == [1, *refreshed]
+    assert _presets(mock_gateway) == [(1, 3)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", [False, dyn_const.ACTIVE_INIT])
+async def test_dropped_command_is_corrected(mock_gateway, active):
+    """Test that an area gets its real state back when a command was dropped."""
+    await _setup_two_areas(mock_gateway, active)
+    await mock_gateway.answer_preset_queries({})
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 4))
+    dyn_dev = mock_gateway.dyn_dev
+    preset = dyn_dev._added_presets[1]
+    assert preset[4].is_on
+    _presets(mock_gateway)
+    await _reconnect_late(mock_gateway, lambda: dyn_dev.select_preset(1, 1, 0))
+    assert preset[1].is_on
+    assert _presets(mock_gateway) == [(1, 1)]
+    assert await mock_gateway.answer_preset_queries({1: 4, 2: 4}) == (
+        [1, 2] if active else [1]
+    )
+    assert preset[4].is_on
+    assert not preset[1].is_on
+    assert _presets(mock_gateway) == []
+    # Only once
+    await _reconnect(mock_gateway)
+    assert await mock_gateway.answer_preset_queries({}) == ([1, 2] if active else [])
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_dropped_level_is_corrected(mock_gateway):
+    """Test that a channel gets its real level back when a command was dropped."""
+    channels = await _setup_channels(mock_gateway, False)
+    await _reconnect_late(
+        mock_gateway,
+        lambda: mock_gateway.dyn_dev.set_channel_level(1, 1, 1.0, 0),
+    )
+    assert channels[1].level == 1
+    await mock_gateway.check_writes(
+        [
+            DynetPacket.request_area_preset_packet(1, 1),
+            DynetPacket.request_channel_level_packet(1, 1),
+            DynetPacket.request_channel_level_packet(1, 2),
+        ]
+    )
+    await mock_gateway.receive(DynetPacket.report_channel_level_packet(1, 1, 0, 0))
+    assert channels[1].level == 0
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_dropped_command_is_corrected_after_two_disconnects(
+    mock_gateway_with_delay,
+):
+    """Test that the correction is not lost when the connection drops again."""
+    gateway = mock_gateway_with_delay
+    await _setup_two_areas(gateway, False)
+    gateway.dyn_dev._dynalite._message_delay = 0.4  # nothing is sent in time
+
+    def select_presets():
+        gateway.dyn_dev._dynalite._last_sent = time.time()
+        gateway.dyn_dev.select_preset(1, 1, 0)
+
+    await _reconnect_late(gateway, select_presets)
+    assert await gateway.answer_preset_queries({}) == []
+    gateway.dyn_dev._dynalite._message_delay = 0
+    await _reconnect(gateway)
+    # Sent this time, but the answer is lost
+    assert await gateway.answer_preset_queries({}) == [1]
+    await _reconnect(gateway)
+    assert await gateway.answer_preset_queries({1: 4}) == [1]
+    await _reconnect(gateway)
+    assert await gateway.answer_preset_queries({}) == []
+    _presets(gateway)
+
+
+@pytest.mark.asyncio
+async def test_dropped_command_does_not_ask_a_dead_channel_forever(mock_gateway):
+    """Test that an area with a channel that never answers is not asked again."""
+    channels = await _setup_channels(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.05):
+        await _reconnect_late(
+            mock_gateway, lambda: dyn_dev.set_channel_level(1, 1, 1.0, 0)
+        )
+    await mock_gateway.check_writes(
+        [
+            DynetPacket.request_area_preset_packet(1, 1),
+            DynetPacket.request_channel_level_packet(1, 1),
+            DynetPacket.request_channel_level_packet(1, 2),
+        ]
+    )
+    # Channel 2 is missing
+    await mock_gateway.receive(DynetPacket.report_channel_level_packet(1, 1, 0, 0))
+    assert channels[1].level == 0
+    await asyncio.sleep(0.05)
+    for _ in range(2):
+        await _reconnect(mock_gateway)
+        await mock_gateway.check_writes([])
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_dropped_command_is_corrected_after_long_second_disconnect(mock_gateway):
+    """Test that time without a connection doesn't count as time to answer."""
+    await _setup_two_areas(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.4):
+        await _reconnect_late(mock_gateway, lambda: dyn_dev.select_preset(1, 1, 0))
+        # The connection is lost before the answer, for longer than an answer takes
+        assert await mock_gateway.answer_preset_queries({}) == [1]
+        with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
+            await mock_gateway.shutdown()
+            await asyncio.sleep(0.5)
+            await mock_gateway.async_setup_server()
+            await asyncio.sleep(0.2)
+    assert await mock_gateway.answer_preset_queries({1: 4}) == [1]
+    assert dyn_dev._added_presets[1][4].is_on
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
+    """Test that a level asked for before a command doesn't undo it."""
+    gateway = mock_gateway_with_delay
+    channels = await _setup_channels(gateway, False)
+    dyn_dev = gateway.dyn_dev
+    dyn_dev._dynalite._last_sent = time.time()
+    dyn_dev.request_channel_level(1, 1)
+    dyn_dev.request_channel_level(1, 2)
+    dyn_dev.set_channel_level(1, 1, 1.0, 0)
+    await asyncio.sleep(0.5)
+    await gateway.check_writes(
+        [
+            DynetPacket.request_channel_level_packet(1, 2),
+            DynetPacket.set_channel_level_packet(1, 1, 1.0, 0),
+        ]
+    )
+    assert channels[1].level == 1
+    _presets(gateway)
+
+
+@pytest.mark.asyncio
+async def test_same_request_waits_once(mock_gateway):
+    """Test that asking again and again while disconnected is sent once."""
+    await _setup_channels(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+
+    def poll():
+        for _ in range(10):
+            dyn_dev.request_channel_level(1, 2)
+            dyn_dev.request_channel_level(1, 1)
+            dyn_dev.request_area_preset(1, 1)
+            dyn_dev.request_area_preset(2, 1)
+
+    await _reconnect(mock_gateway, poll)
+    expected = [
+        DynetPacket.request_channel_level_packet(1, 2),
+        DynetPacket.request_channel_level_packet(1, 1),
+        DynetPacket.request_area_preset_packet(1, 1),
+        DynetPacket.request_area_preset_packet(2, 1),
+    ]
+    await mock_gateway.check_writes(expected)
+    # It is not waiting any more
+    mock_gateway.reset()
+    dyn_dev.request_area_preset(1, 1)
+    await mock_gateway.check_writes([expected[2]])
+    _presets(mock_gateway)
+
+
+@pytest.mark.asyncio
+async def test_request_after_command_is_sent_after_it(mock_gateway):
+    """Test that a waiting request from before a command does not replace a new one."""
+    await _setup_two_areas(mock_gateway, False)
+    dyn_dev = mock_gateway.dyn_dev
+
+    def request_command_request():
+        dyn_dev.request_area_preset(1, 1)
+        dyn_dev.request_area_preset(2, 1)
+        dyn_dev.select_preset(1, 3, 0)
+        dyn_dev.request_area_preset(1, 1)
+        dyn_dev.request_area_preset(2, 1)
+
+    await _reconnect(mock_gateway, request_command_request)
+    await asyncio.sleep(0.01)
+    assert mock_gateway.in_buffer == b"".join(
+        packet.msg
+        for packet in (
+            DynetPacket.request_area_preset_packet(2, 1),
+            DynetPacket.select_area_preset_packet(1, 3, 0),
+            DynetPacket.request_area_preset_packet(1, 1),
+        )
+    )
+    mock_gateway.reset()
+    assert _presets(mock_gateway) == [(1, 3)]
+    await mock_gateway.receive(DynetPacket.report_area_preset_packet(1, 3))
+    assert _presets(mock_gateway) == [(1, 3)]

@@ -212,10 +212,17 @@ class DynaliteDevices:
 
         After a reconnect, the queries are only for that connection. If it is
         lost as well, the next one asks for everything again.
+
+        An area is also asked when a command for it was dropped, even if not
+        active. It already has the state it would have had after the command.
         """
-        if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
-            return
+        dropped_areas = (
+            self._dynalite.take_dropped_areas() if after_reconnect else set()
+        )
+        active = self._active in [ACTIVE_INIT, ACTIVE_ON]
         for area in self._area:
+            if not active and area not in dropped_areas:
+                continue
             self._dynalite.request_area_preset(
                 area, self._area[area][CONF_QUERY_CHANNEL], after_reconnect
             )

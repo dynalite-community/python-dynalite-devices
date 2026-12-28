@@ -76,6 +76,9 @@ class Dynalite:
         self._outdated_queries: set[QueryKey] = set()
         # The last command for the level of each channel
         self._level_commands: dict[QueryKey, DynetPacket] = {}
+        # Areas with a command that was dropped, so their state is not what the
+        # application thinks
+        self._dropped_areas: set[int] = set()
         self._last_sent = 0.0
         self._message_delay = MESSAGE_DELAY  # public for testing
         self._reader: asyncio.StreamReader | None = None
@@ -170,6 +173,7 @@ class Dynalite:
                 return  # stop loop
             self._reader = None
             self._writer = None
+            self._keep_unanswered_areas()
             self.broadcast(DynetEvent(event_type=EVENT_DISCONNECTED))
             await asyncio.sleep(CONNECTION_RETRY_DELAY)  # Don't overload the network
             while not await self.connect_internal(host, port):
@@ -209,14 +213,12 @@ class Dynalite:
         """Set the level of a channel."""
         packet = DynetPacket.set_channel_level_packet(area, channel, level, fade)
         self.write(packet)
-        # The level is known now, and asking for it during the fade would give
-        # one that is halfway
+        # The level is known now. A query that still waits would give the level
+        # from before the command, or one that is halfway the fade.
         key = (area, channel)
         self._level_commands[key] = packet
         self._out_buffer = [
-            item
-            for item in self._out_buffer
-            if not (item[2] and self._query_key(item[0]) == key)
+            item for item in self._out_buffer if self._query_key(item[0]) != key
         ]
         self._command_given(key)
         broadcast_data = {
@@ -389,19 +391,31 @@ class Dynalite:
             self._loop.call_soon(self.receive)
 
     def drop_stale_packets(self) -> None:
-        """Drop packets that were queued too long ago to still be wanted.
+        """Drop commands that were queued too long ago to still be wanted.
 
         Commands queued while the gateway was unreachable would otherwise all
         be sent on reconnect, however late. Lights changing, or a lock or gate
         operating, minutes after someone asked is worse than not at all.
 
+        A query does no harm when it is late, and the application still waits
+        for its answer, so those are kept.
+
         The queries that followed an earlier reconnect are dropped as well,
         because everything is asked again now.
         """
-        self._out_buffer = [item for item in self._out_buffer if not item[2]]
         cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
-        fresh = [item for item in self._out_buffer if item[1] >= cutoff]
-        dropped = len(self._out_buffer) - len(fresh)
+        fresh = []
+        dropped = 0
+        for item in self._out_buffer:
+            packet, queued_at, is_refresh = item
+            is_query = self._query_key(packet) is not None
+            if not is_refresh and (is_query or queued_at >= cutoff):
+                fresh.append(item)
+                continue
+            # The state of the area is wrong until it is asked for
+            self._dropped_areas.add(packet.area)
+            if not is_refresh:
+                dropped += 1
         if dropped:
             LOGGER.warning(
                 "Dropped %d Dynet packet(s) queued more than %s seconds ago "
@@ -410,6 +424,24 @@ class Dynalite:
                 QUEUED_PACKET_TIMEOUT,
             )
         self._out_buffer = fresh
+
+    def _keep_unanswered_areas(self) -> None:
+        """Ask the areas whose answer got lost with the connection again.
+
+        One that had the time to answer never will, so don't keep asking it. The
+        time without a connection doesn't count, so this is for when it is lost.
+        """
+        now = time.monotonic()
+        self._dropped_areas.update(
+            area
+            for (area, _), deadline in self._refresh_queries.items()
+            if now < deadline
+        )
+
+    def take_dropped_areas(self) -> set[int]:
+        """Return the areas with a dropped command since the last time."""
+        areas, self._dropped_areas = self._dropped_areas, set()
+        return areas
 
     def _forget_queries(self) -> None:
         """Forget the queries of the last connection, which can't be answered now.
@@ -482,12 +514,39 @@ class Dynalite:
             return False
         return time.monotonic() < self._refresh_queries.pop(key, 0.0)
 
+    def _is_waiting(self, query: DynetPacket) -> bool:
+        """Return whether the same query of the application still has to be sent.
+
+        If a command for the area was given after it, its answer would be out of
+        date. Then it is removed, for the new one to take its place at the end.
+        """
+        if self._query_key(query) is None:
+            return False
+        command_since = False
+        for index in reversed(range(len(self._out_buffer))):
+            packet, _, is_refresh = self._out_buffer[index]
+            if is_refresh:
+                continue
+            if packet.raw_msg == query.raw_msg:
+                if command_since:
+                    del self._out_buffer[index]
+                return not command_since
+            if packet.area == query.area and self._query_key(packet) is None:
+                command_since = True
+        return False
+
     def _write_query(self, packet: DynetPacket, is_refresh: bool = False) -> None:
         """Write a query, or skip it if it does not fit in a packet.
 
         The library sends queries on its own for everything in the config, so one
         for an area or channel that can't exist must not stop the setup.
+
+        The same query is only waiting once, or a long time without a connection
+        could leave so many that a command after it has to wait for minutes.
         """
+        if not is_refresh and self._is_waiting(packet):
+            LOGGER.debug("Not sending a query that is waiting already: %s", packet)
+            return
         try:
             self.write(packet, is_refresh)
         except ValueError as err:
