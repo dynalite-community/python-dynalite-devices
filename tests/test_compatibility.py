@@ -158,8 +158,9 @@ async def test_commands_are_spaced_and_in_order(mock_gateway_with_delay):
         await asyncio.sleep(0.005)
     gaps = [later - earlier for earlier, later in pairwise(arrivals)]
     assert len(gaps) == 3
-    # Some leeway below, for the polling. Slow machines can only make them longer
-    assert min(gaps) > 0.15
+    # Some leeway, for the polling
+    assert min(gaps) > 0.19
+    assert max(gaps) < 0.21
     assert await sent(gateway) == [
         "1c0c0180ff00ff59",
         "1c0c0181ff00ff58",

@@ -3,7 +3,6 @@
 import asyncio
 import errno
 import socket
-import time
 from unittest.mock import Mock, patch
 
 import pytest
@@ -1321,7 +1320,7 @@ async def test_dropped_command_is_corrected_after_two_disconnects(
     gateway.dyn_dev._dynalite._message_delay = 0.4  # nothing is sent in time
 
     def select_presets():
-        gateway.dyn_dev._dynalite._last_sent = time.time()
+        gateway.dyn_dev._dynalite._last_sent = asyncio.get_running_loop().time()
         gateway.dyn_dev.select_preset(1, 1, 0)
 
     await _reconnect_late(gateway, select_presets)
@@ -1388,7 +1387,7 @@ async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
     gateway = mock_gateway_with_delay
     channels = await _setup_channels(gateway, False)
     dyn_dev = gateway.dyn_dev
-    dyn_dev._dynalite._last_sent = time.time()
+    dyn_dev._dynalite._last_sent = asyncio.get_running_loop().time()
     dyn_dev.request_channel_level(1, 1)
     dyn_dev.request_channel_level(1, 2)
     dyn_dev.set_channel_level(1, 1, 1.0, 0)

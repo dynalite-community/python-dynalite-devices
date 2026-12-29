@@ -1,14 +1,36 @@
 """Fixtures for the Dynalite tests."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
 import pytest_asyncio
 
 import dynalite_devices_lib.const as dyn_const
 from dynalite_devices_lib.dynalite_devices import DynaliteDevices
 from dynalite_devices_lib.dynet import DynetPacket
 from dynalite_devices_lib.opcodes import OpcodeType
+
+from .virtual_clock import VirtualClockEventLoop
+
+
+def pytest_asyncio_loop_factories():
+    """Run the tests on a clock that a busy computer does not slow down."""
+    return {"virtual_clock": VirtualClockEventLoop}
+
+
+@pytest.fixture(autouse=True)
+def virtual_time(monkeypatch):
+    """Let the library read the time from the clock of the test's event loop."""
+
+    def now():
+        return asyncio.get_event_loop().time()
+
+    # Only in the library, as Python itself uses the time module too
+    monkeypatch.setattr(
+        "dynalite_devices_lib.dynalite.time", SimpleNamespace(time=now, monotonic=now)
+    )
 
 
 class MockGateway:
