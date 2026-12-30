@@ -149,6 +149,22 @@ levels. So the devices made from a typed configuration are only lights, preset
 switches and shutters. Only use it in an application that decides those things
 itself, from `network.areas`.
 
+### Following the whole network
+
+```python
+network = devices.network
+network.connected  # whether there is a connection to the gateway
+unsubscribe = network.subscribe_connection(on_connection)  # True or False
+unsubscribe = network.subscribe_presets(on_preset)  # PresetRecalled(area=12, preset=3)
+```
+
+`subscribe_presets` passes on every preset that is recalled or reported, also when
+the area was already at that preset or is not configured. `reported` is true when
+the area only answered what its preset is, so nobody recalled it then. The
+answers to the library's own questions after a reconnect are left out. To follow the
+current preset of one area, use `area.subscribe`, which does get a change found that
+way.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for

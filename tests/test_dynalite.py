@@ -744,6 +744,9 @@ async def test_reports_at_setup_notify(mock_gateway):
 async def test_reports_after_reconnect_do_not_notify(mock_gateway):
     """Test that the answers after a reconnect only update the state."""
     await _setup_and_reconnect(mock_gateway)
+    network = mock_gateway.dyn_dev.network
+    recalled = []
+    network.subscribe_presets(lambda preset: recalled.append(preset.preset))
     # A press while the answers come in is still one
     await mock_gateway.receive(DynetPacket.select_area_preset_packet(1, 1, 0))
     assert _presets(mock_gateway) == [(1, 1)]
@@ -751,6 +754,8 @@ async def test_reports_after_reconnect_do_not_notify(mock_gateway):
     assert _presets(mock_gateway) == []
     switches = mock_gateway.dyn_dev._added_presets[1]
     assert (switches[1].is_on, switches[4].is_on) == (False, True)
+    assert network.areas[1].current_preset.number == 4
+    assert recalled == [1]
     # The areas have answered, so any other report is not an answer. Nor is one
     # for an area that was not asked.
     for area in (1, 2, 3):
@@ -766,11 +771,14 @@ async def test_request_before_reconnect_answer_notifies_once(mock_gateway, reque
     The area answers both queries, and only the application's one is notified.
     """
     await _setup_and_reconnect(mock_gateway)
+    recalled = []
+    mock_gateway.dyn_dev.network.subscribe_presets(recalled.append)
     for _ in range(requests):
         mock_gateway.dyn_dev.request_area_preset(1, None)
     asked = await mock_gateway.answer_preset_queries({1: 4, 2: 1})
     assert asked == [1, 2] + [1] * requests
     assert _presets(mock_gateway) == [(1, 4)] * requests
+    assert len(recalled) == requests
 
 
 @pytest.mark.asyncio
