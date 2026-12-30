@@ -12,7 +12,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import logging
 import socket
-import time
 
 from .const import (
     CONF_ACTION,
@@ -36,8 +35,6 @@ from .const import (
     KEEPALIVE_INTERVAL,
     LOGGER,
     MESSAGE_DELAY,
-    QUEUED_PACKET_TIMEOUT,
-    REPORT_TIMEOUT,
     UNACKED_TIMEOUT,
 )
 from .dynet import (
@@ -49,10 +46,8 @@ from .dynet import (
 )
 from .event import DynetEvent
 from .inbound import DynetInbound
-from .opcodes import OpcodeType, SyncType
-
-# What a query asks for: the preset of an area, or the level of a channel in it
-type QueryKey = tuple[int, int | None]
+from .opcodes import SyncType
+from .scheduler import Kind, Scheduler
 
 
 class Dynalite:
@@ -63,24 +58,7 @@ class Dynalite:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._broadcast_func = broadcast_func
         self._in_buffer: list[int] = []
-        # Packets waiting to be sent, with the monotonic time they were queued,
-        # and whether they refresh the state after a reconnect. Those come last,
-        # and are dropped if the connection is lost before they are sent.
-        self._out_buffer: list[tuple[DynetPacket, float, bool]] = []
-        # Queries sent on this connection. For the ones that refresh the state
-        # after a reconnect, until when an unanswered one may be answered. For
-        # any others, how many were not answered yet.
-        self._refresh_queries: dict[QueryKey, float] = {}
-        self._other_queries: dict[QueryKey, int] = {}
-        # Refresh queries whose answer may be older than a command given since
-        self._outdated_queries: set[QueryKey] = set()
-        # The last command for the level of each channel
-        self._level_commands: dict[QueryKey, DynetPacket] = {}
-        # Areas with a command that was dropped, so their state is not what the
-        # application thinks
-        self._dropped_areas: set[int] = set()
-        self._last_sent = 0.0
-        self._message_delay = MESSAGE_DELAY  # public for testing
+        self.scheduler = Scheduler(self._send, MESSAGE_DELAY)
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._resetting = False
@@ -145,7 +123,7 @@ class Dynalite:
         LOGGER.debug("Connecting to Dynet on %s:%s", host, port)
         self._loop = asyncio.get_running_loop()
         self._resetting = False
-        self._forget_queries()
+        self.scheduler.start()
         result = await self.connect_internal(host, port)
         if result and not self._resetting:
             self._reader_future = self._loop.create_task(self.reader_loop(host, port))
@@ -154,8 +132,8 @@ class Dynalite:
 
     async def reader_loop(self, host: str, port: int) -> None:
         """Loop to read from the stream reader and reconnect if necessary."""
+        self.scheduler.connected()
         while True:
-            self.write()  # write if there is something in the buffers
             try:
                 assert self._reader
                 data = await self._reader.read(100)
@@ -173,7 +151,7 @@ class Dynalite:
                 return  # stop loop
             self._reader = None
             self._writer = None
-            self._keep_unanswered_areas()
+            self.scheduler.disconnected()
             self.broadcast(DynetEvent(event_type=EVENT_DISCONNECTED))
             await asyncio.sleep(CONNECTION_RETRY_DELAY)  # Don't overload the network
             while not await self.connect_internal(host, port):
@@ -189,8 +167,6 @@ class Dynalite:
                 self._writer.close()
                 self._reader = None
                 return  # stop loop
-            self.drop_stale_packets()
-            self._forget_queries()
             self._cancel_dynet2_wait()
             # A new connection starts a new stream, so a partial packet left
             # over from the old one can never be completed
@@ -200,6 +176,8 @@ class Dynalite:
                     self._in_buffer,
                 )
                 self._in_buffer = []
+            # What was given while disconnected goes first
+            self.scheduler.connected()
             self.broadcast(DynetEvent(event_type=EVENT_CONNECTED))
 
     def broadcast(self, event: DynetEvent) -> None:
@@ -210,17 +188,30 @@ class Dynalite:
     def set_channel_level(
         self, area: int, channel: int, level: float, fade: float
     ) -> None:
-        """Set the level of a channel."""
-        packet = DynetPacket.set_channel_level_packet(area, channel, level, fade)
-        self.write(packet)
-        # The level is known now. A query that still waits would give the level
-        # from before the command, or one that is halfway the fade.
-        key = (area, channel)
-        self._level_commands[key] = packet
-        self._out_buffer = [
-            item for item in self._out_buffer if self._query_key(item[0]) != key
-        ]
-        self._command_given(key)
+        """Set the level of a channel. The state follows at once."""
+        self.scheduler.add(
+            DynetPacket.set_channel_level_packet(area, channel, level, fade),
+            Kind.COMMAND,
+            sets=(area, channel),
+        )
+        self._broadcast_level(area, channel, level)
+
+    async def send_channel_level(
+        self, area: int, channel: int, level: float, fade: float
+    ) -> None:
+        """Set the level of a channel, and return once it is sent.
+
+        The state follows when it is sent. See Scheduler.send for the errors.
+        """
+        await self.scheduler.send(
+            DynetPacket.set_channel_level_packet(area, channel, level, fade),
+            Kind.COMMAND,
+            sets=(area, channel),
+            on_sent=lambda: self._broadcast_level(area, channel, level),
+        )
+
+    def _broadcast_level(self, area: int, channel: int, level: float) -> None:
+        """Pass on the level that a command gives a channel."""
         broadcast_data = {
             CONF_AREA: area,
             CONF_CHANNEL: channel,
@@ -230,10 +221,28 @@ class Dynalite:
         self.broadcast(DynetEvent(event_type=EVENT_CHANNEL, data=broadcast_data))
 
     def select_preset(self, area: int, preset: int, fade: float) -> None:
-        """Select a preset in an area."""
-        packet = DynetPacket.select_area_preset_packet(area, preset, fade)
-        self.write(packet)
-        self._command_given((area, None))
+        """Select a preset in an area. The state follows at once."""
+        self.scheduler.add(
+            DynetPacket.select_area_preset_packet(area, preset, fade),
+            Kind.COMMAND,
+            sets=(area, None),
+        )
+        self._broadcast_preset(area, preset)
+
+    async def send_preset(self, area: int, preset: int, fade: float) -> None:
+        """Select a preset in an area, and return once it is sent.
+
+        The state follows when it is sent. See Scheduler.send for the errors.
+        """
+        await self.scheduler.send(
+            DynetPacket.select_area_preset_packet(area, preset, fade),
+            Kind.COMMAND,
+            sets=(area, None),
+            on_sent=lambda: self._broadcast_preset(area, preset),
+        )
+
+    def _broadcast_preset(self, area: int, preset: int) -> None:
+        """Pass on the preset that a command selects."""
         broadcast_data = {
             CONF_AREA: area,
             CONF_PRESET: preset,
@@ -241,27 +250,65 @@ class Dynalite:
         self.broadcast(DynetEvent(event_type=EVENT_PRESET, data=broadcast_data))
 
     def request_channel_level(
-        self, area: int, channel: int, is_refresh: bool = False
+        self,
+        area: int,
+        channel: int,
+        kind: Kind = Kind.REQUEST,
+        is_refresh: bool = False,
     ) -> None:
         """Request a level for a specific channel."""
-        if is_refresh and (area, channel) in self._level_commands:
-            return  # it was set while disconnected
         packet = DynetPacket.request_channel_level_packet(area, channel)
-        self._write_query(packet, is_refresh)
+        self._add_query(packet, kind, is_refresh)
 
     def request_area_preset(
-        self, area: int, query_channel: int, is_refresh: bool = False
+        self,
+        area: int,
+        query_channel: int,
+        kind: Kind = Kind.REQUEST,
+        is_refresh: bool = False,
     ) -> None:
         """Request current preset of an area."""
         packet = DynetPacket.request_area_preset_packet(area, query_channel)
-        self._write_query(packet, is_refresh)
+        self._add_query(packet, kind, is_refresh)
+
+    async def send_request(self, packet: DynetPacket) -> None:
+        """Request a state for the application, and return once it is sent."""
+        await self.scheduler.send(packet, Kind.REQUEST)
 
     def request_physical_state(
         self, device_code: int, box: int, state_type: int
     ) -> None:
         """Request a physical state (e.g. temperature) of a device."""
         packet = DynetPacket.request_physical_state_packet(device_code, box, state_type)
-        self._write_query(packet)
+        self._add_query(packet, Kind.POLL)
+
+    def _add_query(
+        self, packet: DynetPacket, kind: Kind, is_refresh: bool = False
+    ) -> None:
+        """Queue a query, or skip it if it does not fit in a packet.
+
+        The library sends queries on its own for everything in the config, so one
+        for an area or channel that can't exist must not stop the setup.
+        """
+        try:
+            self.scheduler.add(packet, kind, is_refresh=is_refresh)
+        except ValueError as err:
+            LOGGER.warning("Not sending a query: %s", err)
+
+    def write(self, packet: DynetPacket) -> None:
+        """Queue a raw packet.
+
+        It counts as a command, also if it is a query, so that a sequence of raw
+        packets keeps its order. Raise ValueError if a value does not fit.
+        """
+        self.scheduler.add(packet, Kind.COMMAND)
+
+    def _send(self, packet: DynetPacket) -> None:
+        """Write a packet to the connection. Only for the scheduler."""
+        assert self._writer
+        msg = packet.msg
+        self._writer.write(msg)
+        LOGGER.debug("Dynet Sent: %s", [int(byte) for byte in msg])
 
     def _broadcast_packet(self, msg: list[int]) -> None:
         """Pass on a raw packet."""
@@ -390,223 +437,22 @@ class Dynalite:
             assert self._loop
             self._loop.call_soon(self.receive)
 
-    def drop_stale_packets(self) -> None:
-        """Drop commands that were queued too long ago to still be wanted.
-
-        Commands queued while the gateway was unreachable would otherwise all
-        be sent on reconnect, however late. Lights changing, or a lock or gate
-        operating, minutes after someone asked is worse than not at all.
-
-        A query does no harm when it is late, and the application still waits
-        for its answer, so those are kept.
-
-        The queries that followed an earlier reconnect are dropped as well,
-        because everything is asked again now.
-        """
-        cutoff = time.monotonic() - QUEUED_PACKET_TIMEOUT
-        fresh = []
-        dropped = 0
-        for item in self._out_buffer:
-            packet, queued_at, is_refresh = item
-            is_query = self._query_key(packet) is not None
-            if not is_refresh and (is_query or queued_at >= cutoff):
-                fresh.append(item)
-                continue
-            # The state of the area is wrong until it is asked for
-            self._dropped_areas.add(packet.area)
-            if not is_refresh:
-                dropped += 1
-        if dropped:
-            LOGGER.warning(
-                "Dropped %d Dynet packet(s) queued more than %s seconds ago "
-                "while disconnected",
-                dropped,
-                QUEUED_PACKET_TIMEOUT,
-            )
-        self._out_buffer = fresh
-
-    def _keep_unanswered_areas(self) -> None:
-        """Ask the areas whose answer got lost with the connection again.
-
-        One that had the time to answer never will, so don't keep asking it. The
-        time without a connection doesn't count, so this is for when it is lost.
-        """
-        now = time.monotonic()
-        self._dropped_areas.update(
-            area
-            for (area, _), deadline in self._refresh_queries.items()
-            if now < deadline
-        )
-
-    def take_dropped_areas(self) -> set[int]:
-        """Return the areas with a dropped command since the last time."""
-        areas, self._dropped_areas = self._dropped_areas, set()
-        return areas
-
-    def _forget_queries(self) -> None:
-        """Forget the queries of the last connection, which can't be answered now.
-
-        The same goes for the commands, unless they still have to be sent.
-        """
-        self._refresh_queries = {}
-        self._other_queries = {}
-        self._outdated_queries = set()
-        queued = {id(item[0]) for item in self._out_buffer}
-        self._level_commands = {
-            key: packet
-            for key, packet in self._level_commands.items()
-            if id(packet) in queued
-        }
-
-    @staticmethod
-    def _query_key(packet: DynetPacket) -> QueryKey | None:
-        """Return what a packet asks for, if it is a query for a state."""
-        if packet.command == OpcodeType.REQUEST_PRESET.value:
-            return (packet.area, None)
-        if packet.command == OpcodeType.REQUEST_CHANNEL_LEVEL.value:
-            return (packet.area, packet.data[0] + 1)
-        return None
-
-    def _query_sent(self, packet: DynetPacket, is_refresh: bool) -> None:
-        """Remember that a state was asked for."""
-        key = self._query_key(packet)
-        if key is None:
-            return
-        if is_refresh:
-            self._refresh_queries[key] = time.monotonic() + REPORT_TIMEOUT
-        else:
-            self._other_queries[key] = self._other_queries.get(key, 0) + 1
-            # Its answer is newer than any command so far, and must be used
-            self._outdated_queries.discard(key)
-
-    def _command_given(self, key: QueryKey) -> None:
-        """Don't let an answer that is on its way undo a new command.
-
-        The gateway does not send our own commands back to us, so nothing would
-        correct the state afterwards.
-        """
-        if key in self._refresh_queries:
-            self._outdated_queries.add(key)
-
     def _handle_report(self, event: DynetEvent) -> None:
         """Pass on an event, unless it is an answer that is out of date."""
-        event.is_refresh = self._is_refresh(event)
-        if event.is_refresh and event.data:
-            key = (event.data[CONF_AREA], event.data.get(CONF_CHANNEL))
-            if key in self._outdated_queries:
-                self._outdated_queries.discard(key)
+        if event.data and event.data.get(CONF_ACTION) == CONF_ACTION_REPORT:
+            answer = self.scheduler.answered(
+                (event.data[CONF_AREA], event.data.get(CONF_CHANNEL))
+            )
+            if answer.is_outdated:
                 LOGGER.debug("Ignoring a state from before a command: %s", event)
                 return
+            event.is_refresh = answer.is_refresh
         self.broadcast(event)
-
-    def _is_refresh(self, event: DynetEvent) -> bool:
-        """Return whether an event only answers the query after a reconnect.
-
-        Answers don't say which query they are for, and any of them can get lost.
-        So if the application asked as well, the first answer is for the
-        application, and the refresh is what may stay unanswered.
-        """
-        if not event.data or event.data.get(CONF_ACTION) != CONF_ACTION_REPORT:
-            return False
-        key = (event.data[CONF_AREA], event.data.get(CONF_CHANNEL))
-        if self._other_queries.get(key):
-            self._other_queries[key] -= 1
-            return False
-        return time.monotonic() < self._refresh_queries.pop(key, 0.0)
-
-    def _is_waiting(self, query: DynetPacket) -> bool:
-        """Return whether the same query of the application still has to be sent.
-
-        If a command for the area was given after it, its answer would be out of
-        date. Then it is removed, for the new one to take its place at the end.
-        """
-        if self._query_key(query) is None:
-            return False
-        command_since = False
-        for index in reversed(range(len(self._out_buffer))):
-            packet, _, is_refresh = self._out_buffer[index]
-            if is_refresh:
-                continue
-            if packet.raw_msg == query.raw_msg:
-                if command_since:
-                    del self._out_buffer[index]
-                return not command_since
-            if packet.area == query.area and self._query_key(packet) is None:
-                command_since = True
-        return False
-
-    def _write_query(self, packet: DynetPacket, is_refresh: bool = False) -> None:
-        """Write a query, or skip it if it does not fit in a packet.
-
-        The library sends queries on its own for everything in the config, so one
-        for an area or channel that can't exist must not stop the setup.
-
-        The same query is only waiting once, or a long time without a connection
-        could leave so many that a command after it has to wait for minutes.
-        """
-        if not is_refresh and self._is_waiting(packet):
-            LOGGER.debug("Not sending a query that is waiting already: %s", packet)
-            return
-        try:
-            self.write(packet, is_refresh)
-        except ValueError as err:
-            LOGGER.warning("Not sending a query: %s", err)
-
-    def write(
-        self, new_packet: DynetPacket | None = None, is_refresh: bool = False
-    ) -> None:
-        """Write a packet or trigger write loop.
-
-        Raise ValueError if the values do not fit in a packet. Such a packet is
-        not queued, as it would block the ones after it.
-
-        The queries that refresh the state after a reconnect are sent after
-        everything else, so that a command does not wait for all of them. They
-        are dropped if the connection is lost again before they are sent.
-        """
-        if new_packet is not None:
-            try:
-                bytes(new_packet.raw_msg)
-            except ValueError as err:
-                raise ValueError(
-                    f"Packet {new_packet.raw_msg} has a value that does not fit"
-                ) from err
-            position = len(self._out_buffer)
-            if not is_refresh:
-                position -= sum(item[2] for item in self._out_buffer)
-            self._out_buffer.insert(
-                position, (new_packet, time.monotonic(), is_refresh)
-            )
-        if self._writer is None:
-            LOGGER.debug("write before transport is ready. queuing")
-            return
-        if self._message_delay > 0:  # in testing it is set to 0
-            if self._last_sent == 0.0:
-                self._last_sent = time.time()
-            current_time = time.time()
-            elapsed = current_time - self._last_sent
-            delay = self._message_delay - elapsed
-            if delay > 0:
-                assert self._loop
-                self._loop.call_later(delay, self.write)
-                return
-        if len(self._out_buffer) == 0:
-            return
-        packet, _, is_refresh = self._out_buffer[0]
-        msg = packet.msg
-        self._writer.write(msg)
-        LOGGER.debug("Dynet Sent: %s", [int(byte) for byte in msg])
-        self._query_sent(packet, is_refresh)
-        self._last_sent = time.time()
-        del self._out_buffer[0]
-        if len(self._out_buffer) > 0:
-            assert self._loop
-            self._loop.call_later(self._message_delay, self.write)
 
     async def async_reset(self) -> None:
         """Close sockets and timers."""
         self._resetting = True
-        self._out_buffer = []
+        self.scheduler.stop()
         # Close the connection so a reader blocked on a quiet bus wakes up
         if self._writer:
             self._writer.close()

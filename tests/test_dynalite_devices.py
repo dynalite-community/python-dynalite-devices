@@ -8,7 +8,7 @@ from dynalite_devices_lib import DynetPacket as PublicDynetPacket
 import dynalite_devices_lib.const as dyn_const
 from dynalite_devices_lib.dynet import DynetPacket
 
-from .common import packet_notification, preset_notification
+from .common import packet_notification, preset_notification, waiting_packets
 
 
 @pytest.mark.asyncio
@@ -375,4 +375,4 @@ async def test_dynalite_devices_write_packet_after_reset(mock_gateway):
     packet = PublicDynetPacket(area=0x41, command=0x49, data=[0x0C, 0x00, 0x00])
     mock_gateway.dyn_dev.write_packet(packet)
     await mock_gateway.check_writes([])
-    assert mock_gateway.dyn_dev._dynalite._out_buffer == []
+    assert waiting_packets(mock_gateway) == []

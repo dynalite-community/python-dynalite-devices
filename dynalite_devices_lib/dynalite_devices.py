@@ -60,6 +60,7 @@ from .cover import DynaliteTimeCoverDevice, DynaliteTimeCoverWithTiltDevice
 from .dynalite import Dynalite
 from .dynalitebase import DynaliteBaseDevice
 from .dynet import DynetPacket
+from .errors import NotConnectedError
 from .event import DynetEvent
 from .light import DynaliteChannelLightDevice
 from .network import (
@@ -67,10 +68,10 @@ from .network import (
     DynetNetwork,
     NetworkChanges,
     NetworkItem,
-    NotConnectedError,
     Panel,
 )
 from .network_config import NetworkConfig
+from .scheduler import Kind
 from .switch import (
     DynaliteChannelSwitchDevice,
     DynaliteDualPresetSwitchDevice,
@@ -483,7 +484,7 @@ class DynaliteDevices:
         active. It already has the state it would have had after the command.
         """
         dropped_areas = (
-            self._dynalite.take_dropped_areas() if after_reconnect else set()
+            self._dynalite.scheduler.take_dropped_areas() if after_reconnect else set()
         )
         active = self._active in [ACTIVE_INIT, ACTIVE_ON]
         for area, area_config in self._area.items():
@@ -501,12 +502,16 @@ class DynaliteDevices:
                     for preset in area_config[CONF_PRESET]
                 )
             ):
-                self._dynalite.request_area_preset(area, query_channel, after_reconnect)
+                self._dynalite.request_area_preset(
+                    area, query_channel, Kind.STATE, after_reconnect
+                )
             for channel in area_config[CONF_CHANNEL]:
                 if after_reconnect and self._is_cover_channel(area, channel):
                     continue
                 if known is None or (CONF_CHANNEL, area, channel) not in known:
-                    self._dynalite.request_channel_level(area, channel, after_reconnect)
+                    self._dynalite.request_channel_level(
+                        area, channel, Kind.STATE, after_reconnect
+                    )
 
     def _is_cover_channel(self, area: int, channel: int) -> bool:
         """Return whether a time cover follows the level of a channel.
@@ -834,7 +839,7 @@ class DynaliteDevices:
             )
         ):
             for channel in self._area.get(area, {}).get(CONF_CHANNEL, {}):
-                self.request_channel_level(area, channel)
+                self._dynalite.request_channel_level(area, channel, Kind.STATE)
 
     def create_channel_if_new(self, area: int, channel: int) -> None:
         """Register a new channel."""
@@ -971,18 +976,43 @@ class DynaliteDevices:
         """Set the level for a channel with the given fade."""
         self._dynalite.set_channel_level(area, channel, level, fade)
 
+    async def send_channel_level(
+        self, area: int, channel: int, level: float, fade: float
+    ) -> None:
+        """Set the level for a channel, and return once it is sent."""
+        await self._dynalite.send_channel_level(area, channel, level, fade)
+        await asyncio.sleep(0)  # let the event loop update the state first
+
     def select_preset(self, area: int, preset: int, fade: float) -> None:
         """Select a preset in an area."""
         self._dynalite.select_preset(area, preset, fade)
 
+    async def send_preset(self, area: int, preset: int, fade: float) -> None:
+        """Select a preset in an area, and return once it is sent."""
+        await self._dynalite.send_preset(area, preset, fade)
+        await asyncio.sleep(0)  # let the event loop update the state first
+
     def request_area_preset(self, area: int, query_channel: int | None) -> None:
         """Send a request to an area to report the preset."""
         if query_channel is None:
-            if area in self._area:
-                query_channel = self._area[area][CONF_QUERY_CHANNEL]
-            else:
-                query_channel = self._default_query_channel
+            query_channel = self._query_channel(area)
         self._dynalite.request_area_preset(area, query_channel)
+
+    def _query_channel(self, area: int) -> int:
+        """Return the channel that is asked for the preset of an area."""
+        if area in self._area:
+            return self._area[area][CONF_QUERY_CHANNEL]
+        return self._default_query_channel
+
+    async def send_request(self, area: int, channel: int | None) -> None:
+        """Ask for a level, or without a channel a preset, and return once sent."""
+        if channel is None:
+            packet = DynetPacket.request_area_preset_packet(
+                area, self._query_channel(area)
+            )
+        else:
+            packet = DynetPacket.request_channel_level_packet(area, channel)
+        await self._dynalite.send_request(packet)
 
     def request_channel_level(self, area: int, channel: int) -> None:
         """Send a request to an area to report the preset."""
@@ -997,12 +1027,11 @@ class DynaliteDevices:
     def write_packet(self, packet: DynetPacket) -> None:
         """Send a raw Dynet packet to the gateway.
 
-        The packet goes through the same internal write path as the library's
-        own sends, so it is queued and throttled the same way. A packet written
+        It is sent like the library's own commands: in the order they are given,
+        before any query that waits, and not too fast for the bus. A packet written
         before the connection is up, or while reconnecting, is queued and sent
         once connected, unless reconnecting takes so long that it is dropped as
-        stale. A packet written after async_reset goes to the closed connection
-        and is dropped.
+        stale. A packet written after async_reset is dropped.
 
         Raise ValueError if the packet has a value that does not fit in a byte.
         """

@@ -18,3 +18,24 @@ def preset_notification(area, preset):
         dyn_const.NOTIFICATION_PRESET,
         {dyn_const.CONF_AREA: area, dyn_const.CONF_PRESET: preset},
     )
+
+
+def hold_packets(mock_gateway):
+    """Let everything from now on wait in the queue."""
+    mock_gateway.dyn_dev._dynalite.scheduler.delay = 60
+
+
+def release_packets(mock_gateway, delay=0):
+    """Send what waits in the queue."""
+    scheduler = mock_gateway.dyn_dev._dynalite.scheduler
+    scheduler.delay = delay
+    scheduler._cancel_send()
+    scheduler._pump()
+
+
+def waiting_packets(mock_gateway):
+    """Return the packets that wait in the queue, in the order they are sent."""
+    return [
+        bytes(item.packet.msg)
+        for item in mock_gateway.dyn_dev._dynalite.scheduler._queue
+    ]
