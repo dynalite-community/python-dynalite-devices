@@ -210,8 +210,9 @@ async def test_while_disconnected(mock_gateway):
         ):
             with pytest.raises(NotConnectedError):
                 await command
+        # It moves on until the stop is sent
+        assert cover.motion is Motion.OPENING
+        await mock_gateway.async_setup_server()
         await moving
         assert cover.motion is Motion.STOPPED
-        await mock_gateway.async_setup_server()
-        await asyncio.sleep(0.15)
     await finish(mock_gateway, STOP, STOP)

@@ -84,8 +84,12 @@ unsubscribe = panel.subscribe(on_change)  # when either changes
 ```
 
 `areas`, `presets` and `channels` hold what is configured or was discovered.
-Unlike the devices, commands raise `NotConnectedError` when there is no connection
-to the gateway, instead of queueing the command. Recalling a preset does not
+Unlike the devices, commands return when the packet is sent, and the state changes
+then. They raise `NotConnectedError` when there is no connection to the gateway. If
+the connection is lost while a command waits for its turn, it is still sent if the
+connection is back within 10 seconds of giving the command. Otherwise the command
+raises that error too, and nothing changes. No error only means that the packet was
+sent, as the gateway does not confirm commands. Recalling a preset does not
 change `level`: the levels in a preset are stored in the Dynalite devices, so they
 are only known once a channel reports its level.
 
@@ -95,6 +99,33 @@ back with `cover.restore(position, tilt)`, which moves nothing.
 
 `panels` holds the panels configured for panel temperatures, polled as described
 above.
+
+To ask for a state, also of an area that is not configured:
+
+```python
+await devices.network.request_preset(12)
+await devices.network.request_level(12, 3)
+```
+
+These return when the question is sent, and raise like commands do. The answer
+arrives through the subscriptions, if the area answers.
+
+## What is sent first
+
+The bus takes a packet every 0.2 seconds, so packets wait for their turn:
+
+1. Commands, in the order they were given. A raw packet from `write_packet` counts
+   as a command.
+2. Requests from the application, such as `request_area_preset`.
+3. The library's own questions, after connecting or a new configuration.
+4. Panel temperatures.
+
+So a command does not wait for all the questions after a start. A question that is
+already waiting is not asked twice. An answer that may be from before a command is
+ignored, so that it does not undo the command.
+
+After a reconnect, commands of the devices and raw commands that are more than 10
+seconds old are dropped, and their areas are asked for their real state.
 
 ## Changing the configuration
 

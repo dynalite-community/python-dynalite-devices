@@ -11,8 +11,15 @@ import pytest_asyncio
 import dynalite_devices_lib.const as dyn_const
 from dynalite_devices_lib.dynet import DynetPacket, dynet2_checksum
 from dynalite_devices_lib.opcodes import SyncType
+from dynalite_devices_lib.scheduler import Kind
 
-from .common import packet_notification, preset_notification
+from .common import (
+    hold_packets,
+    packet_notification,
+    preset_notification,
+    release_packets,
+    waiting_packets,
+)
 
 
 @pytest.mark.asyncio
@@ -505,7 +512,7 @@ async def test_dynalite_drops_stale_packets_on_reconnect(mock_gateway, caplog):
     fresh_packet = DynetPacket.select_area_preset_packet(2, 1, 0)
     with (
         patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1),
-        patch("dynalite_devices_lib.dynalite.QUEUED_PACKET_TIMEOUT", 0.2),
+        patch("dynalite_devices_lib.scheduler.QUEUED_PACKET_TIMEOUT", 0.2),
     ):
         await mock_gateway.shutdown()
         await asyncio.sleep(0.05)
@@ -814,13 +821,12 @@ async def test_reconnect_twice_asks_once(mock_gateway_with_delay):
     await _setup_two_areas(mock_gateway)
     await asyncio.sleep(0.5)
     assert await mock_gateway.answer_preset_queries({}) == [1, 2]
-    dynalite = mock_gateway.dyn_dev._dynalite
-    dynalite._message_delay = 60  # hold back the queries
+    hold_packets(mock_gateway)
     await _reconnect(mock_gateway)
     mock_gateway.dyn_dev.request_area_preset(2, None)
-    assert len(dynalite._out_buffer) >= 2
+    assert len(waiting_packets(mock_gateway)) == 2
     mock_gateway.reset()
-    dynalite._message_delay = 0
+    mock_gateway.dyn_dev._dynalite.scheduler.delay = 0
     await _reconnect(mock_gateway)
     await asyncio.sleep(0.5)
     asked = await mock_gateway.answer_preset_queries({1: 4, 2: 1})
@@ -900,8 +906,7 @@ async def test_commands_ahead_of_reconnect_queries(mock_gateway_with_delay):
     answer only starts once the query itself is sent.
     """
     mock_gateway = mock_gateway_with_delay
-    dynalite = mock_gateway.dyn_dev._dynalite
-    dynalite._message_delay = 0.02
+    mock_gateway.dyn_dev._dynalite.scheduler.delay = 0.02
     await _setup_two_areas(mock_gateway)
     await asyncio.sleep(0.1)
     assert await mock_gateway.answer_preset_queries({}) == [1, 2]
@@ -910,14 +915,14 @@ async def test_commands_ahead_of_reconnect_queries(mock_gateway_with_delay):
         for _ in range(40):
             mock_gateway.dyn_dev.select_preset(1, 1, 0)
 
-    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.3):
+    with patch("dynalite_devices_lib.scheduler.REPORT_TIMEOUT", 0.3):
         await _reconnect(mock_gateway, queue_commands)
         # Nothing is asked yet when the timeout has passed since the reconnect
         await asyncio.sleep(0.2)
-        assert dynalite._refresh_queries == {}
-        assert len(dynalite._out_buffer) > 2
+        assert mock_gateway.dyn_dev._dynalite.scheduler._sent == {}
+        assert len(waiting_packets(mock_gateway)) > 2
         async with asyncio.timeout(5):
-            while dynalite._out_buffer:
+            while waiting_packets(mock_gateway):
                 await asyncio.sleep(0.01)
         _presets(mock_gateway)  # the commands
         assert await mock_gateway.answer_preset_queries({1: 4, 2: 1}) == [1, 2]
@@ -939,7 +944,7 @@ async def test_unanswered_reconnect_query_expires(mock_gateway):
     await mock_gateway.receive(report(1, 4))
     assert _presets(mock_gateway) == [(1, 4)]
     # Once the time to answer has passed, no report is hidden
-    mock_gateway.dyn_dev._dynalite._refresh_queries[(2, None)] = 0.0
+    await asyncio.sleep(dyn_const.REPORT_TIMEOUT)
     await mock_gateway.receive(report(2, 4))
     assert _presets(mock_gateway) == [(2, 4)]
 
@@ -948,14 +953,13 @@ async def test_unanswered_reconnect_query_expires(mock_gateway):
 async def test_command_does_not_wait_for_reconnect_queries(mock_gateway_with_delay):
     """Test that a command is sent before the queries that are still waiting."""
     mock_gateway = mock_gateway_with_delay
-    dynalite = mock_gateway.dyn_dev._dynalite
     await _setup_two_areas(mock_gateway)
     await asyncio.sleep(0.5)
     assert await mock_gateway.answer_preset_queries({}) == [1, 2]
-    dynalite._message_delay = 60  # hold back the queries
+    hold_packets(mock_gateway)
     await _reconnect(mock_gateway)
     mock_gateway.reset()
-    waiting = [item[0].msg for item in dynalite._out_buffer]
+    waiting = waiting_packets(mock_gateway)
     assert waiting
     commands = [
         DynetPacket.select_area_preset_packet(2, 1, 0),
@@ -964,12 +968,11 @@ async def test_command_does_not_wait_for_reconnect_queries(mock_gateway_with_del
     mock_gateway.dyn_dev.select_preset(2, 1, 0)
     mock_gateway.dyn_dev.select_preset(1, 1, 0)
     # In the order they were given
-    assert [item[0].msg for item in dynalite._out_buffer] == [
+    assert waiting_packets(mock_gateway) == [
         *(command.msg for command in commands),
         *waiting,
     ]
-    dynalite._message_delay = 0
-    dynalite.write()
+    release_packets(mock_gateway)
     await asyncio.sleep(0.05)
     assert bytes(mock_gateway.in_buffer[:16]) == b"".join(c.msg for c in commands)
     assert _presets(mock_gateway) == [(2, 1), (1, 1)]
@@ -1048,19 +1051,17 @@ async def test_command_before_reconnect_answer_keeps_level(mock_gateway):
 async def test_commanded_level_is_not_queried(mock_gateway_with_delay, disconnected):
     """Test that a channel is not asked for its level in the middle of a fade."""
     mock_gateway = mock_gateway_with_delay
-    dynalite = mock_gateway.dyn_dev._dynalite
-    dynalite._message_delay = 0.01
+    mock_gateway.dyn_dev._dynalite.scheduler.delay = 0.01
     channels = await _setup_channels(mock_gateway)
 
     def command():
         mock_gateway.dyn_dev.set_channel_level(1, 1, 1.0, 0)
 
-    dynalite._message_delay = 60  # hold back the queries
+    hold_packets(mock_gateway)
     await _reconnect(mock_gateway, command if disconnected else None)
     if not disconnected:
         command()
-    dynalite._message_delay = 0
-    dynalite.write()
+    release_packets(mock_gateway)
     await asyncio.sleep(0.05)
     sent = bytes(mock_gateway.in_buffer)
     assert DynetPacket.set_channel_level_packet(1, 1, 1.0, 2.0).msg[:4] in sent
@@ -1137,7 +1138,7 @@ async def test_reconnect_updates_preset_switch_added_again(mock_gateway):
     await _reconnect(mock_gateway)
     mock_gateway.reset()
     dynalite = mock_gateway.dyn_dev._dynalite
-    dynalite.request_area_preset(1, 1, True)
+    dynalite.request_area_preset(1, 1, Kind.STATE, True)
     assert await mock_gateway.answer_preset_queries({1: 1}) == [1]
     assert device.is_on
     _presets(mock_gateway)
@@ -1148,10 +1149,9 @@ async def test_reset_drops_queued_packets(mock_gateway_with_delay):
     """Test that nothing is written to the closed connection after a reset."""
     mock_gateway = mock_gateway_with_delay
     await _setup_two_areas(mock_gateway)
-    dynalite = mock_gateway.dyn_dev._dynalite
-    assert dynalite._out_buffer
+    assert waiting_packets(mock_gateway)
     await mock_gateway.dyn_dev.async_reset()
-    assert dynalite._out_buffer == []
+    assert waiting_packets(mock_gateway) == []
     _presets(mock_gateway)
 
 
@@ -1198,16 +1198,14 @@ async def test_command_before_reconnect_does_not_hide_the_next_answer(mock_gatew
 async def test_command_before_queued_reconnect_query(mock_gateway_with_delay):
     """Test that the answer is used if the area is asked after the command."""
     mock_gateway = mock_gateway_with_delay
-    dynalite = mock_gateway.dyn_dev._dynalite
-    dynalite._message_delay = 0
+    mock_gateway.dyn_dev._dynalite.scheduler.delay = 0
     await _setup_two_areas(mock_gateway)
     await asyncio.sleep(0.05)
-    dynalite._message_delay = 60  # hold back the queries
+    hold_packets(mock_gateway)
     await _reconnect(mock_gateway)
     mock_gateway.reset()
     mock_gateway.dyn_dev.select_preset(2, 1, 0)
-    dynalite._message_delay = 0
-    dynalite.write()
+    release_packets(mock_gateway)
     await asyncio.sleep(0.05)
     # The command got lost, so the area is still in preset 4
     assert 2 in await mock_gateway.answer_preset_queries({2: 4})
@@ -1252,7 +1250,7 @@ async def test_query_that_does_not_fit(mock_gateway, caplog):
 
 async def _reconnect_late(mock_gateway, while_disconnected):
     """Reconnect after so long that commands are not wanted any more."""
-    with patch("dynalite_devices_lib.dynalite.QUEUED_PACKET_TIMEOUT", -1):
+    with patch("dynalite_devices_lib.scheduler.QUEUED_PACKET_TIMEOUT", -1):
         await _reconnect(mock_gateway, while_disconnected)
 
 
@@ -1325,15 +1323,14 @@ async def test_dropped_command_is_corrected_after_two_disconnects(
     """Test that the correction is not lost when the connection drops again."""
     gateway = mock_gateway_with_delay
     await _setup_two_areas(gateway, False)
-    gateway.dyn_dev._dynalite._message_delay = 0.4  # nothing is sent in time
+    # Nothing is sent before the connection is lost again
+    scheduler = gateway.dyn_dev._dynalite.scheduler
+    scheduler.delay = 60
+    scheduler._last_sent = asyncio.get_running_loop().time()
 
-    def select_presets():
-        gateway.dyn_dev._dynalite._last_sent = asyncio.get_running_loop().time()
-        gateway.dyn_dev.select_preset(1, 1, 0)
-
-    await _reconnect_late(gateway, select_presets)
+    await _reconnect_late(gateway, lambda: gateway.dyn_dev.select_preset(1, 1, 0))
     assert await gateway.answer_preset_queries({}) == []
-    gateway.dyn_dev._dynalite._message_delay = 0
+    scheduler.delay = 0
     await _reconnect(gateway)
     # Sent this time, but the answer is lost
     assert await gateway.answer_preset_queries({}) == [1]
@@ -1349,7 +1346,7 @@ async def test_dropped_command_does_not_ask_a_dead_channel_forever(mock_gateway)
     """Test that an area with a channel that never answers is not asked again."""
     channels = await _setup_channels(mock_gateway, False)
     dyn_dev = mock_gateway.dyn_dev
-    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.05):
+    with patch("dynalite_devices_lib.scheduler.REPORT_TIMEOUT", 0.05):
         await _reconnect_late(
             mock_gateway, lambda: dyn_dev.set_channel_level(1, 1, 1.0, 0)
         )
@@ -1375,7 +1372,7 @@ async def test_dropped_command_is_corrected_after_long_second_disconnect(mock_ga
     """Test that time without a connection doesn't count as time to answer."""
     await _setup_two_areas(mock_gateway, False)
     dyn_dev = mock_gateway.dyn_dev
-    with patch("dynalite_devices_lib.dynalite.REPORT_TIMEOUT", 0.4):
+    with patch("dynalite_devices_lib.scheduler.REPORT_TIMEOUT", 0.4):
         await _reconnect_late(mock_gateway, lambda: dyn_dev.select_preset(1, 1, 0))
         # The connection is lost before the answer, for longer than an answer takes
         assert await mock_gateway.answer_preset_queries({}) == [1]
@@ -1395,11 +1392,11 @@ async def test_level_command_replaces_waiting_request(mock_gateway_with_delay):
     gateway = mock_gateway_with_delay
     channels = await _setup_channels(gateway, False)
     dyn_dev = gateway.dyn_dev
-    dyn_dev._dynalite._last_sent = asyncio.get_running_loop().time()
+    hold_packets(gateway)
     dyn_dev.request_channel_level(1, 1)
     dyn_dev.request_channel_level(1, 2)
     dyn_dev.set_channel_level(1, 1, 1.0, 0)
-    await asyncio.sleep(0.5)
+    release_packets(gateway)
     await gateway.check_writes(
         [
             DynetPacket.request_channel_level_packet(1, 2),
@@ -1456,9 +1453,9 @@ async def test_request_after_command_is_sent_after_it(mock_gateway):
     assert mock_gateway.in_buffer == b"".join(
         packet.msg
         for packet in (
-            DynetPacket.request_area_preset_packet(2, 1),
             DynetPacket.select_area_preset_packet(1, 3, 0),
             DynetPacket.request_area_preset_packet(1, 1),
+            DynetPacket.request_area_preset_packet(2, 1),
         )
     )
     mock_gateway.reset()

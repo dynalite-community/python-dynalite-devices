@@ -1,10 +1,10 @@
 """The Dynet network: its areas with their presets and channels, and its panels."""
 
-import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .errors import NotConnectedError as NotConnectedError  # also for applications
 from .network_config import NetworkConfig
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -14,10 +14,6 @@ if TYPE_CHECKING:  # pragma: no cover
 # What fits in a packet that recalls a preset
 MAX_PRESET = 2048  # 256 banks of 8
 MAX_PRESET_FADE = 1310.7  # seconds: two bytes, in steps of 0.02
-
-
-class NotConnectedError(ConnectionError):
-    """A command was not sent, because there is no connection to the gateway."""
 
 
 class Subscribers[*Args]:
@@ -158,6 +154,27 @@ class DynetNetwork:
             PresetRecalled(area=area, preset=preset, reported=reported)
         )
 
+    async def request_preset(self, area: int) -> None:
+        """Ask an area for its preset, also if the area is not configured.
+
+        The answer goes to the subscribers of the presets, and to those of the
+        area if it changed. Return when the question is sent. An area does not
+        have to answer. See Channel.set_level for when it can't be sent.
+
+        Raise ValueError if the area does not fit in a packet.
+        """
+        self._bridge.check_connected()
+        await self._bridge.send_request(area, None)
+
+    async def request_level(self, area: int, channel: int) -> None:
+        """Ask a channel for its level, also if it is not configured.
+
+        It is like request_preset. If the level is set while the question waits
+        to be sent, it is not sent, as the level is known then.
+        """
+        self._bridge.check_connected()
+        await self._bridge.send_request(area, channel)
+
     @property
     def areas(self) -> dict[int, "Area"]:
         """Return the areas that are configured or were discovered, by number."""
@@ -245,8 +262,13 @@ class Channel(Observable):
         The packet has room for a fade of up to 5.1 seconds. Longer ones are
         shortened to that.
 
-        Raise NotConnectedError if there is no connection to the gateway, and
-        ValueError if the level is not between 0.0 and 1.0 or the fade is
+        Return when the packet is sent, with level updated. The gateway does not
+        confirm it. Raise NotConnectedError if there is no connection to the
+        gateway, or if it is lost before the packet is sent and not back within
+        10 seconds. The packet is not sent then, and level stays as it was. That
+        is also so if this is cancelled first.
+
+        Raise ValueError if the level is not between 0.0 and 1.0 or the fade is
         negative.
         """
         if not 0 <= level <= 1:
@@ -256,9 +278,9 @@ class Channel(Observable):
         if fade < 0:
             raise ValueError("Fades cannot be negative")
         self._bridge.check_connected()
-        self._bridge.fade_channel(self._area.number, self._number, level, fade)
-        # Let the event loop update the state, as in Area.recall_preset
-        await asyncio.sleep(0)
+        await self._bridge.send_channel_level(
+            self._area.number, self._number, level, fade
+        )
 
     def level_changed(self, level: float) -> None:
         """Handle a new level. Only for use by the library."""
@@ -329,8 +351,9 @@ class Area(Observable):
     async def recall_preset(self, preset: int, fade: float | None = None) -> None:
         """Recall a preset, with a fade in seconds or else the configured one.
 
-        Raise NotConnectedError if there is no connection to the gateway, and
-        ValueError if the preset or the fade does not fit in a packet.
+        Return when the packet is sent, with current_preset updated. See
+        Channel.set_level for when it can't be sent. Raise ValueError if the
+        preset or the fade does not fit in a packet.
         """
         if not 1 <= preset <= MAX_PRESET:
             raise ValueError(f"Preset {preset} is not between 1 and {MAX_PRESET}")
@@ -339,10 +362,7 @@ class Area(Observable):
         if not 0 <= fade <= MAX_PRESET_FADE:
             raise ValueError(f"Fade {fade} is not between 0 and {MAX_PRESET_FADE} s")
         self._bridge.check_connected()
-        self._bridge.select_preset(self._number, preset, fade)
-        # The state is updated through the event loop. Let that happen first, so
-        # that current_preset is the new one when this returns.
-        await asyncio.sleep(0)
+        await self._bridge.send_preset(self._number, preset, fade)
 
     def preset_recalled(self, preset: int) -> None:
         """Handle that a preset was recalled. Only for use by the library."""

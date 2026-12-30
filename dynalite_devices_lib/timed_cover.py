@@ -1,7 +1,7 @@
 """A cover without position feedback, which is estimated from how long it moves."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -22,8 +22,8 @@ class Motion(Enum):
 class TimedCover(Observable):
     """A cover that an area's open, close and stop presets move.
 
-    The send_* methods are for the devices, which queue their commands while
-    there is no connection. Applications use the methods that check it first.
+    The send_* methods are for the devices, which queue their commands and do
+    not wait for them. Applications use the methods that do.
     """
 
     def __init__(
@@ -100,33 +100,35 @@ class TimedCover(Observable):
         self._known = True
 
     async def open(self) -> None:
-        """Start opening the cover.
+        """Start opening the cover, and return when the command is sent.
 
-        Like the other commands, raise NotConnectedError if there is no
-        connection to the gateway.
+        See Channel.set_level for when a command can't be sent.
         """
         self._bridge.check_connected()
-        self.send_open()
+        await self._recall_and_wait(self._open_preset)
+        self.move_to(1.0)
 
     async def close(self) -> None:
         """Start closing the cover."""
         self._bridge.check_connected()
-        self.send_close()
+        await self._recall_and_wait(self._close_preset)
+        self.move_to(0.0)
 
     async def stop(self) -> None:
         """Stop the cover."""
         self._bridge.check_connected()
-        self.send_stop()
+        await self._stop()
 
     async def set_position(self, position: float) -> None:
         """Move to a position from 0.0 (closed) to 1.0, and return once it is there.
 
-        If the connection is lost on the way, the stop is queued like the
-        commands of a device, so that it is still sent after a quick reconnect.
+        If the connection is lost on the way, the stop is still sent after a
+        quick reconnect. Otherwise raise NotConnectedError. The cover then moves
+        on until it is fully open or closed.
         """
         self._check_fraction(position)
         self._bridge.check_connected()
-        await self.send_position(position)
+        await self._go_to(position, self.open, self.close, self._stop)
 
     async def set_tilt(self, tilt: float) -> None:
         """Move to a tilt from 0.0 to 1.0, and return once it is there."""
@@ -134,7 +136,7 @@ class TimedCover(Observable):
             raise ValueError("The cover has no tilt")
         self._check_fraction(tilt)
         self._bridge.check_connected()
-        await self.send_tilt(tilt)
+        await self.set_position(self._position_for_tilt(tilt))
 
     def send_open(self) -> None:
         """Send the preset that opens the cover, and follow it."""
@@ -153,34 +155,62 @@ class TimedCover(Observable):
 
     async def send_position(self, position: float) -> None:
         """Move towards a position, and stop there."""
+
+        def without_waiting(send: Callable[[], None]) -> Callable[[], Awaitable[None]]:
+            """Let a command that only queues look like one that waits."""
+
+            async def command() -> None:
+                send()
+
+            return command
+
+        await self._go_to(
+            position,
+            without_waiting(self.send_open),
+            without_waiting(self.send_close),
+            without_waiting(self.send_stop),
+        )
+
+    async def _go_to(
+        self,
+        position: float,
+        open_: Callable[[], Awaitable[None]],
+        close: Callable[[], Awaitable[None]],
+        stop: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Move towards a position with these commands, and stop there."""
         position_diff = position - self._position
         if position_diff > 0.001:
-            self.send_open()
+            await open_()
             while self._position < position and self._motion is Motion.OPENING:
                 await asyncio.sleep(self._poll_timer)
             still_moving = self._motion is Motion.OPENING
         elif position_diff < -0.001:
-            self.send_close()
+            await close()
             while self._position > position and self._motion is Motion.CLOSING:
                 await asyncio.sleep(self._poll_timer)
             still_moving = self._motion is Motion.CLOSING
         else:
-            self.send_stop()
+            await stop()
             return
         if still_moving:
-            self.send_stop()
+            await stop()
             await asyncio.sleep(self._poll_timer)  # doing twice for safety
-            self.send_stop()
+            await stop()
 
     async def send_tilt(self, tilt: float) -> None:
         """Move the cover up or down by as much as the tilt has to change."""
+        await self.send_position(self._position_for_tilt(tilt))
+
+    def _position_for_tilt(self, tilt: float) -> float:
+        """Return where the cover has to move to for a tilt."""
         area = self._area.number
         factor = self._bridge.get_cover_tilt_duration(
             area
         ) / self._bridge.get_cover_duration(area)
         target = self._position + (tilt - self._tilt) * factor
         # In whole percents, rounded down
-        await self.send_position(int(100 * max(0, min(1, target))) / 100)
+        return int(100 * max(0, min(1, target))) / 100
 
     def move_to(self, target: float) -> None:
         """Follow the cover as it moves from its current position to a target."""
@@ -249,6 +279,17 @@ class TimedCover(Observable):
         area = self._area.number
         fade = self._bridge.get_preset_fade(area, preset)
         self._bridge.select_preset(area, preset, fade)
+
+    async def _recall_and_wait(self, preset: int) -> None:
+        """Recall a preset with its configured fade, and return once it is sent."""
+        area = self._area.number
+        fade = self._bridge.get_preset_fade(area, preset)
+        await self._bridge.send_preset(area, preset, fade)
+
+    async def _stop(self) -> None:
+        """Stop the cover, also if the connection was just lost."""
+        await self._recall_and_wait(self._stop_preset)
+        self.halt()
 
     @staticmethod
     def _check_fraction(value: float) -> None:
