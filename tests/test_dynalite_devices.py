@@ -56,15 +56,8 @@ async def test_dynalite_devices_active(mock_gateway, active):
     await mock_gateway.check_notifications(
         [packet_notification(packet_to_send.raw_msg), preset_notification(1, 1)]
     )
-    if active is True:
-        await mock_gateway.check_writes(
-            [
-                DynetPacket.request_channel_level_packet(1, 1),
-                DynetPacket.request_channel_level_packet(1, 2),
-            ]
-        )
-    else:
-        await mock_gateway.check_writes([])
+    # A report only answers the query, so the levels are not asked for again
+    await mock_gateway.check_writes([])
 
 
 @pytest.mark.asyncio
