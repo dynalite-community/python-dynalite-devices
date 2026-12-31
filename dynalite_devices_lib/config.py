@@ -235,6 +235,7 @@ class DynaliteConfig:
                     CONF_CHANNEL_COVER: area.cover.channel or 0,
                     CONF_DURATION: area.cover.duration,
                     CONF_TILT_TIME: area.cover.tilt_duration,
+                    **_without_none({CONF_BASE_LINK_AREA: area.cover.base_link_area}),
                 }
             )
         return result
@@ -443,6 +444,12 @@ class DynaliteConfig:
                 )
             )
             result[CONF_CHANNEL_COVER] = channel_cover
+            # The cover's channels are in the load controller, which may give
+            # them a base link area, even without a channel in this config
+            if area_config.get(CONF_BASE_LINK_AREA) is not None:
+                result[CONF_BASE_LINK_AREA] = DynaliteConfig.configure_base_link_area(
+                    area_config[CONF_BASE_LINK_AREA]
+                )
             if 0 < channel_cover < 255 and channel_cover not in area_channels:
                 area_channels[channel_cover] = DynaliteConfig.configure_channel(
                     channel_cover, {}, result[CONF_FADE], True

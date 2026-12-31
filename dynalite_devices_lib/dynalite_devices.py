@@ -832,8 +832,9 @@ class DynaliteDevices:
         Area 0 is all areas, so it reaches every configured area, unless
         handle_area_zero is off. Another area reaches each area whose configured
         channels all have it as their base link area, so the load controllers
-        move all of them. An area that is only partly linked keeps its preset, as
-        its other channels don't move.
+        move all of them, and each time cover with it as its base link area. An
+        area that is only partly linked keeps its preset, as its other channels
+        don't move.
         """
         assert event.data
         source_area = event.data[CONF_AREA]
@@ -846,14 +847,8 @@ class DynaliteDevices:
         else:
             reached = [
                 area
-                for area, items in sorted(self._configured_items.items())
-                if area != source_area
-                and items[CONF_CHANNEL]
-                and all(
-                    self._area[area][CONF_CHANNEL][channel].get(CONF_BASE_LINK_AREA)
-                    == source_area
-                    for channel in items[CONF_CHANNEL]
-                )
+                for area in sorted(self._configured_items)
+                if area != source_area and self._is_linked(area, source_area)
             ]
         return [
             DynetEvent(
@@ -862,6 +857,24 @@ class DynaliteDevices:
             )
             for area in reached
         ]
+
+    def _is_linked(self, area: int, source_area: int) -> bool:
+        """Return whether a preset selected in an area also is one of another.
+
+        A time cover with a base link area follows it, as its channels are what
+        the presets move, even when they are not in the configuration.
+        """
+        area_config = self._area[area]
+        if (
+            area_config.get(CONF_TEMPLATE) == CONF_TIME_COVER
+            and CONF_BASE_LINK_AREA in area_config
+        ):
+            return bool(area_config[CONF_BASE_LINK_AREA] == source_area)
+        channels = self._configured_items[area][CONF_CHANNEL]
+        return bool(channels) and all(
+            area_config[CONF_CHANNEL][channel].get(CONF_BASE_LINK_AREA) == source_area
+            for channel in channels
+        )
 
     def _set_channel_presets(self, event: DynetEvent) -> set[int]:
         """Keep the preset of each channel that a preset event is about.
