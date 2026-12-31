@@ -219,6 +219,16 @@ base link area 97 takes it as well: its preset switches, room switch, cover and
 that has only some of its channels linked keeps its preset. A reported preset of
 area 97 is not passed on, as it is only the answer of one of its own channels.
 
+## Area 0
+
+Area 0 is all areas: a preset selected there reaches every channel, base link
+area or not. So every configured area takes it the same way, with
+`"source_area": 0`, after the notification for area 0 itself. Turn this off with
+`"handle_area_zero": False` at the top of the configuration
+(`NetworkConfig(handle_area_zero=False)`); area 0 is then just another area, as
+before. With `active: on`, every configured channel is asked for its level after
+such a preset, one query at a time like all the others.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for

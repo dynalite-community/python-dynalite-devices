@@ -20,6 +20,7 @@ from .const import (
     CONF_DEVICE_CODE,
     CONF_DURATION,
     CONF_FADE,
+    CONF_HANDLE_AREA_ZERO,
     CONF_HIDDEN_ENTITY,
     CONF_HOST,
     CONF_LEVEL,
@@ -85,6 +86,12 @@ class DynaliteConfig:
         else:
             self.active = temp_active
         self.poll_timer = config.get(CONF_POLL_TIMER, 1.0)
+        self.handle_area_zero = config.get(CONF_HANDLE_AREA_ZERO, True)
+        if not isinstance(self.handle_area_zero, bool):
+            raise ValueError(
+                f"{CONF_HANDLE_AREA_ZERO} must be true or false,"
+                f" got {self.handle_area_zero}"
+            )
         self.default_fade = config.get(CONF_DEFAULT, {}).get(CONF_FADE, 0)
         # None when not set, so each area can ask one of its own channels
         user_query_channel = config.get(CONF_DEFAULT, {}).get(CONF_QUERY_CHANNEL)
@@ -144,6 +151,7 @@ class DynaliteConfig:
                 CONF_ACTIVE: network.state_queries.value,
                 CONF_AUTO_DISCOVER: network.discover,
                 CONF_POLL_TIMER: network.cover_interval,
+                CONF_HANDLE_AREA_ZERO: network.handle_area_zero,
                 CONF_DEFAULT: {CONF_FADE: network.fade},
                 CONF_AREA: {
                     number: cls._area_to_dict(area)
