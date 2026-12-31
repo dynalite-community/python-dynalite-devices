@@ -9,7 +9,6 @@ from .const import (
     ACTIVE_OFF,
     ACTIVE_ON,
     DEFAULT_PANEL_STATE_TYPE,
-    DEFAULT_QUERY_CHANNEL,
 )
 
 
@@ -75,8 +74,10 @@ class AreaConfig:
     presets: Mapping[int, PresetConfig] = field(default_factory=dict)
     channels: Mapping[int, ChannelConfig] = field(default_factory=dict)
     cover: TimedCoverConfig | None = None
-    # The channel in the packet that asks for the current preset
-    query_channel: int = DEFAULT_QUERY_CHANNEL
+    # The channel in the packet that asks for the current preset. Only a device
+    # with that channel in the area answers, so None asks the lowest channel of
+    # the area, or channel 1 if it has none.
+    query_channel: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
