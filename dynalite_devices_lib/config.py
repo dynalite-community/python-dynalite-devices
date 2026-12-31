@@ -32,6 +32,7 @@ from .const import (
     CONF_POLL_TIMER,
     CONF_PORT,
     CONF_PRESET,
+    CONF_PRESET_LEVELS,
     CONF_QUERY_CHANNEL,
     CONF_QUERY_LOWEST,
     CONF_ROOM,
@@ -53,7 +54,7 @@ from .const import (
     DEFAULT_QUERY_CHANNEL,
     DEFAULT_TEMPLATES,
 )
-from .network_config import AreaConfig, NetworkConfig
+from .network_config import MAX_PRESET, AreaConfig, NetworkConfig
 
 
 def _without_none(settings: dict[str, Any]) -> dict[str, Any]:
@@ -199,6 +200,7 @@ class DynaliteConfig:
                         CONF_NAME: channel.name,
                         CONF_FADE: channel.fade,
                         CONF_BASE_LINK_AREA: channel.base_link_area,
+                        CONF_PRESET_LEVELS: dict(channel.preset_levels) or None,
                     }
                 )
                 for number, channel in area.channels.items()
@@ -239,6 +241,33 @@ class DynaliteConfig:
         )
         if result == 0:
             raise ValueError(f"{CONF_BASE_LINK_AREA} must be 1-255, got {value}")
+        return result
+
+    @staticmethod
+    def configure_preset_levels(levels: dict[Any, Any]) -> dict[int, float]:
+        """Return the level of a channel for each preset, from 0.0 to 1.0.
+
+        Presets are numbers or strings such as '1'.
+        """
+        if not isinstance(levels, dict):
+            raise ValueError(f"{CONF_PRESET_LEVELS} must be a dict, got {levels}")
+        result: dict[int, float] = {}
+        for preset_val, level in levels.items():
+            preset = int(preset_val)
+            if not 1 <= preset <= MAX_PRESET:
+                raise ValueError(
+                    f"{CONF_PRESET_LEVELS}: preset must be 1-{MAX_PRESET},"
+                    f" got {preset_val}"
+                )
+            if isinstance(level, bool) or not isinstance(level, int | float):
+                raise ValueError(
+                    f"{CONF_PRESET_LEVELS}: level must be a number, got {level}"
+                )
+            if not 0 <= level <= 1:
+                raise ValueError(
+                    f"{CONF_PRESET_LEVELS}: level must be 0.0-1.0, got {level}"
+                )
+            result[preset] = float(level)
         return result
 
     @staticmethod
@@ -301,13 +330,14 @@ class DynaliteConfig:
         channel_config: dict[str, float | str],
         default_fade: float,
         hidden: bool = False,
-    ) -> dict[str, str | float | bool]:
+    ) -> dict[str, Any]:
         """Return the configuration of a channel.
 
         A channel with a base link area also follows the presets sent to that
-        area, as the load controller does.
+        area, as the load controller does. Its preset levels are where a
+        selected preset takes it.
         """
-        result: dict[str, str | float | bool] = {
+        result: dict[str, Any] = {
             CONF_NAME: channel_config.get(CONF_NAME, f"Channel {channel}"),
             CONF_FADE: channel_config.get(CONF_FADE, default_fade),
             CONF_CHANNEL_TYPE: channel_config.get(
@@ -317,6 +347,10 @@ class DynaliteConfig:
         if channel_config.get(CONF_BASE_LINK_AREA) is not None:
             result[CONF_BASE_LINK_AREA] = DynaliteConfig.configure_base_link_area(
                 channel_config[CONF_BASE_LINK_AREA]
+            )
+        if channel_config.get(CONF_PRESET_LEVELS) is not None:
+            result[CONF_PRESET_LEVELS] = DynaliteConfig.configure_preset_levels(
+                channel_config[CONF_PRESET_LEVELS]  # type: ignore[arg-type]
             )
         if hidden:
             result[CONF_HIDDEN_ENTITY] = True

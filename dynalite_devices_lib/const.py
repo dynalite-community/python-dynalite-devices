@@ -43,6 +43,7 @@ CONF_PANEL = "panel"
 CONF_POLL_TIMER = "polltimer"
 CONF_PORT = "port"
 CONF_PRESET = "preset"
+CONF_PRESET_LEVELS = "preset_levels"
 CONF_QUERY_CHANNEL = "query_channel"
 CONF_QUERY_LOWEST = "query_lowest"  # internal: no query channel was set
 CONF_ROOM = "room"

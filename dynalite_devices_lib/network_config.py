@@ -11,6 +11,9 @@ from .const import (
     DEFAULT_PANEL_STATE_TYPE,
 )
 
+# What fits in a packet that recalls a preset
+MAX_PRESET = 2048  # 256 banks of 8
+
 
 class StateQueries(StrEnum):
     """When to ask the bus for presets and levels."""
@@ -44,11 +47,22 @@ class ChannelConfig:
     # The base link area set for the channel in its load controller, if any. A
     # preset sent to it reaches the channel as if it were sent to its own area.
     base_link_area: int | None = None
+    # The level, from 0.0 to 1.0, that the load controller stores for the channel
+    # in each preset. A selected preset that reaches the channel sets it to that.
+    preset_levels: Mapping[int, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Check the base link area. Area 0 is all areas, so it can't be one."""
+        """Check the base link area and the preset levels.
+
+        Area 0 is all areas, so it can't be a base link area.
+        """
         if self.base_link_area is not None and not 1 <= self.base_link_area <= 255:
             raise ValueError(f"A base link area is 1-255, got {self.base_link_area}")
+        for preset, level in self.preset_levels.items():
+            if not 1 <= preset <= MAX_PRESET:
+                raise ValueError(f"A preset is 1-{MAX_PRESET}, got {preset}")
+            if not 0 <= level <= 1:
+                raise ValueError(f"A preset level is 0.0-1.0, got {level}")
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -35,6 +35,7 @@ from .const import (
     CONF_OPEN_PRESET,
     CONF_PORT,
     CONF_PRESET,
+    CONF_PRESET_LEVELS,
     CONF_QUERY_CHANNEL,
     CONF_QUERY_LOWEST,
     CONF_ROOM,
@@ -753,6 +754,10 @@ class DynaliteDevices:
             )
             for linked_event in linked_events:
                 self.handle_preset_selection(linked_event)
+            if event.data.get(CONF_ACTION) != CONF_ACTION_REPORT:
+                self._apply_preset_levels(
+                    event.data[CONF_AREA], event.data[CONF_PRESET]
+                )
             if old_network is not None:
                 self._announce_changes(old_network)
             if event.is_refresh:
@@ -829,6 +834,54 @@ class DynaliteDevices:
             )
             for area in reached
         ]
+
+    def _reached_channels(self, source_area: int) -> list[tuple[int, int]]:
+        """Return the channels that a preset selected in an area moves.
+
+        That is the area's own channels, those that have it as their base link
+        area, and, for area 0, every channel unless handle_area_zero is off. A
+        time cover's channels are left out, as a preset is a move for them.
+        """
+        all_areas = source_area == ALL_AREAS and self._handle_area_zero
+        reached = []
+        for area, channels in sorted(self._added_channels.items()):
+            area_config = self._area.get(area, {})
+            if area_config.get(CONF_TEMPLATE) == CONF_TIME_COVER:
+                continue
+            for channel in sorted(channels):
+                channel_config = area_config.get(CONF_CHANNEL, {}).get(channel)
+                if channel_config is None:
+                    continue
+                if (
+                    all_areas
+                    or area == source_area
+                    or channel_config.get(CONF_BASE_LINK_AREA) == source_area
+                ):
+                    reached.append((area, channel))
+        return reached
+
+    def _preset_level(self, area: int, channel: int, preset: int) -> float | None:
+        """Return the level of a channel in a preset, or None if not known."""
+        channel_config = self._area.get(area, {}).get(CONF_CHANNEL, {}).get(channel, {})
+        return channel_config.get(CONF_PRESET_LEVELS, {}).get(preset)
+
+    def _apply_preset_levels(self, source_area: int, preset: int) -> None:
+        """Set each channel that a selected preset moves to its level in it.
+
+        A channel whose level in the preset is not known is left alone, as is
+        one that is at that level already.
+        """
+        for area, channel in self._reached_channels(source_area):
+            level = self._preset_level(area, channel, preset)
+            if level is None:
+                continue
+            device = self._added_channels[area][channel]
+            if (
+                device.level == level
+                and self.get_area(area).get_channel(channel).level == level
+            ):
+                continue
+            self._update_channel(area, channel, level, level)
 
     def ensure_area(self, area: int) -> None:
         """Configure a default area if it is not yet in config."""
@@ -964,11 +1017,15 @@ class DynaliteDevices:
             assert action == CONF_ACTION_PRESET
             preset_num = event.data[CONF_PRESET]
             area_preset = self._area.get(area, {}).get(CONF_PRESET, {})
-            target_level = area_preset.get(preset_num, {}).get(CONF_LEVEL, -1)
-            if target_level != -1:
-                area_channels = self._added_channels.get(area, {})
-                # without a channel, it is for all the channels in the area
-                for cur_channel in [channel] if channel else area_channels:
+            area_level = area_preset.get(preset_num, {}).get(CONF_LEVEL)
+            area_channels = self._added_channels.get(area, {})
+            # without a channel, it is for all the channels in the area
+            for cur_channel in [channel] if channel else list(area_channels):
+                # The channel's own level in the preset comes first
+                target_level = self._preset_level(area, cur_channel, preset_num)
+                if target_level is None:
+                    target_level = area_level
+                if target_level is not None:
                     self._update_channel(area, cur_channel, target_level, target_level)
 
     def _update_channel(
