@@ -234,6 +234,13 @@ The cover then follows the open, close and stop presets of area 97 as moves, wit
 the same `PRESET` notification, and no channel entity is added. The area setting is
 only read for a time cover.
 
+A channel level or stop sent to area 97 also reaches the channel with the same number
+in each linked area, as the load controller treats it as sent to its own area. Some
+controllers move all shutters this way instead of with a preset. A linked light or
+switch channel takes the level, and a linked time cover moves toward it (closes on 0,
+opens on more than its position) when it is for its `channelcover`, and stops on a
+stop. Channel level reports of area 97 are not passed on, and nothing more is sent.
+
 ## Presets of channels
 
 A load controller keeps the current preset of each channel, not of the area. So an
