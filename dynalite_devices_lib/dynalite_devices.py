@@ -16,6 +16,7 @@ from .const import (
     CONF_ACTION_STOP,
     CONF_AREA,
     CONF_AREA_OVERRIDE,
+    CONF_BASE_LINK_AREA,
     CONF_BOX,
     CONF_CHANNEL,
     CONF_CHANNEL_COVER,
@@ -37,6 +38,7 @@ from .const import (
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
+    CONF_SOURCE_AREA,
     CONF_STATE_TYPE,
     CONF_STATE_VALUE,
     CONF_STOP_PRESET,
@@ -736,24 +738,21 @@ class DynaliteDevices:
             assert event.data
             old_network = self._network_settings() if self._auto_discover else None
             self.handle_preset_selection(event)
+            # Only a selected preset reaches other areas. A report is the answer of
+            # one channel of this area, and says nothing about the linked ones.
+            linked_events = (
+                []
+                if event.data.get(CONF_ACTION) == CONF_ACTION_REPORT
+                else self._linked_preset_events(event)
+            )
+            for linked_event in linked_events:
+                self.handle_preset_selection(linked_event)
             if old_network is not None:
                 self._announce_changes(old_network)
             if event.is_refresh:
                 return
-            self.send_notification(
-                DynaliteNotification(
-                    NOTIFICATION_PRESET,
-                    {
-                        CONF_AREA: event.data[CONF_AREA],
-                        CONF_PRESET: event.data[CONF_PRESET],
-                    },
-                )
-            )
-            self.network.preset_recalled(
-                event.data[CONF_AREA],
-                event.data[CONF_PRESET],
-                event.data.get(CONF_ACTION) == CONF_ACTION_REPORT,
-            )
+            for preset_event in [event, *linked_events]:
+                self._tell_preset(preset_event)
         elif event.event_type == EVENT_CHANNEL:
             LOGGER.debug("Received CHANNEL message")
             old_network = self._network_settings() if self._auto_discover else None
@@ -772,6 +771,52 @@ class DynaliteDevices:
                     NOTIFICATION_PACKET, {NOTIFICATION_PACKET: event.data[EVENT_PACKET]}
                 )
             )
+
+    def _tell_preset(self, event: DynetEvent) -> None:
+        """Tell the application about a preset, and from where it came."""
+        assert event.data
+        data = {CONF_AREA: event.data[CONF_AREA], CONF_PRESET: event.data[CONF_PRESET]}
+        source_area = event.data.get(CONF_SOURCE_AREA)
+        if source_area is not None:
+            data[CONF_SOURCE_AREA] = source_area
+        self.send_notification(DynaliteNotification(NOTIFICATION_PRESET, data))
+        self.network.preset_recalled(
+            event.data[CONF_AREA],
+            event.data[CONF_PRESET],
+            event.data.get(CONF_ACTION) == CONF_ACTION_REPORT,
+            source_area,
+        )
+
+    def _linked_preset_events(self, event: DynetEvent) -> list[DynetEvent]:
+        """Return the same preset for each area the preset's area is a base link of.
+
+        That is an area whose configured channels all have it as their base link
+        area, so the load controllers move all of them. An area that is only
+        partly linked keeps its preset, as its other channels don't move.
+        """
+        assert event.data
+        source_area = event.data[CONF_AREA]
+        result = []
+        for area, items in sorted(self._configured_items.items()):
+            channels = items[CONF_CHANNEL]
+            if area == source_area or not channels:
+                continue
+            settings = self._area[area][CONF_CHANNEL]
+            if all(
+                settings[channel].get(CONF_BASE_LINK_AREA) == source_area
+                for channel in channels
+            ):
+                result.append(
+                    DynetEvent(
+                        event_type=EVENT_PRESET,
+                        data={
+                            **event.data,
+                            CONF_AREA: area,
+                            CONF_SOURCE_AREA: source_area,
+                        },
+                    )
+                )
+        return result
 
     def ensure_area(self, area: int) -> None:
         """Configure a default area if it is not yet in config."""

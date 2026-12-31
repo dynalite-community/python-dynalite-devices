@@ -41,6 +41,14 @@ class ChannelConfig:
     name: str | None = None
     # In seconds, or None for the fade of the area
     fade: float | None = None
+    # The base link area set for the channel in its load controller, if any. A
+    # preset sent to it reaches the channel as if it were sent to its own area.
+    base_link_area: int | None = None
+
+    def __post_init__(self) -> None:
+        """Check the base link area. Area 0 is all areas, so it can't be one."""
+        if self.base_link_area is not None and not 1 <= self.base_link_area <= 255:
+            raise ValueError(f"A base link area is 1-255, got {self.base_link_area}")
 
 
 @dataclass(frozen=True, kw_only=True)
