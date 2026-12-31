@@ -128,3 +128,5 @@ class NetworkConfig:
     cover_interval: float = 1.0
     # Whether a preset selected in area 0 (all areas) is also one of every area
     handle_area_zero: bool = True
+    # Whether a channel without its own level in presets 1-8 takes the factory one
+    default_preset_levels: bool = True

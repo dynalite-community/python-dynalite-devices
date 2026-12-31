@@ -247,8 +247,15 @@ A channel whose level is not known, or that is a time cover's channel, is left
 alone. A reported preset sets no levels, as it only answers a query. With
 `active: on`, the channels are still asked for their levels after the preset.
 
-The level also comes first when a channel is told to go to a preset, before the
-preset's own `level`.
+A channel without its own level in presets 1-8 takes the factory one: 100 % in
+preset 1, 70 % in 2, 40 % in 3, 0 % in 4, 80 % in 5, 60 % in 6, 50 % in 7 and 20 %
+in 8. Higher presets have no factory level. Turn this off with
+`"default_preset_levels": False` at the top of the configuration
+(`NetworkConfig(default_preset_levels=False)`); then only the configured levels are
+used, as before. A light takes the level, and a switch is on at any level above 0.
+
+When a channel is told to go to a preset, its own level comes first, then the
+preset's own `level`, then the factory level.
 
 ## Forgetting a device
 

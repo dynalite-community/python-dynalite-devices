@@ -175,10 +175,13 @@ async def test_commands_are_spaced_and_in_order(mock_gateway_with_delay):
 
 @pytest.mark.asyncio
 async def test_command_while_disconnected(mock_gateway):
-    """Test that a command sets the state at once, and is sent after a reconnect."""
-    devices = await start(
-        mock_gateway, area_config(channel={"1": {}}, preset={"1": {}, "4": {}}), 3
-    )
+    """Test that a command sets the state at once, and is sent after a reconnect.
+
+    Without factory preset levels, so that preset 4 leaves the channel alone.
+    """
+    config = area_config(channel={"1": {}}, preset={"1": {}, "4": {}})
+    config[dyn_const.CONF_DEFAULT_PRESET_LEVELS] = False
+    devices = await start(mock_gateway, config, 3)
     with patch("dynalite_devices_lib.dynalite.CONNECTION_RETRY_DELAY", 0.1):
         await mock_gateway.shutdown()
         await asyncio.sleep(0.05)
@@ -235,29 +238,32 @@ async def test_preset_off_is_silent(mock_gateway):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ours", [True, False])
-async def test_preset_recall_sets_known_channel_levels(mock_gateway, ours):
+@pytest.mark.parametrize("defaults", [True, False])
+async def test_preset_recall_sets_known_channel_levels(mock_gateway, ours, defaults):
     """Test that recalling a preset sets the channels whose level in it is known.
 
-    Channel 1 has no level of its own, so it stays, even though the preset has
-    an area level: that is only used when a channel is told to go to a preset,
-    which test_light_to_preset and test_all_channels_to_preset cover. Channel 2
-    has a level for the preset, and goes to it.
+    Channel 2 has a level for the preset, and goes to it. Channel 1 has none of
+    its own, so it takes the factory level of preset 1, or stays without
+    default_preset_levels. The preset's area level is not used: it is only for
+    a channel that is told to go to a preset, which test_light_to_preset and
+    test_all_channels_to_preset cover.
     """
-    devices = await start(
-        mock_gateway,
-        area_config(
-            channel={"1": {}, "2": {dyn_const.CONF_PRESET_LEVELS: {"1": 0.6}}},
-            preset={"1": {dyn_const.CONF_LEVEL: 0.2}},
-        ),
-        3,
+    config = area_config(
+        channel={"1": {}, "2": {dyn_const.CONF_PRESET_LEVELS: {"1": 0.6}}},
+        preset={"1": {dyn_const.CONF_LEVEL: 0.2}},
     )
+    config[dyn_const.CONF_DEFAULT_PRESET_LEVELS] = defaults
+    devices = await start(mock_gateway, config, 3)
     if ours:
         await devices["preset_1"].async_turn_on()
     else:
         await mock_gateway.receive(DynetPacket.select_area_preset_packet(12, 1, 0))
-    await mock_gateway.check_updates([devices["preset_1"], devices["channel_2"]])
+    changed = [devices["preset_1"], devices["channel_2"]]
+    await mock_gateway.check_updates(
+        [*changed, devices["channel_1"]] if defaults else changed
+    )
     assert devices["preset_1"].is_on
-    assert devices["channel_1"].brightness == 0
+    assert devices["channel_1"].brightness == (255 if defaults else 0)
     assert devices["channel_2"].brightness == int(0.6 * 255)
     ignore_callbacks(mock_gateway)
     mock_gateway.reset()
