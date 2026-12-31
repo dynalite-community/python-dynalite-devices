@@ -23,7 +23,11 @@ used on many sites nobody here can test on, so compatibility comes first.
   A changed `unique_id` creates duplicate entities in Home Assistant.
 - The bytes sent on the bus for existing features stay the same. A "more correct" encoding is
   opt-in or proven on hardware first (#20).
-- Anything that adds bus traffic is opt-in. Polling keeps requests at least 3 s apart.
+- Anything that adds **recurring** bus traffic (polling, or queries after every message) is opt-in.
+  Polling keeps requests at least 3 s apart.
+- Bounded traffic, such as one query per channel at startup or reconnect, paced by the scheduler,
+  can be on by default when it makes the state correct. Say the worst-case number of packets in
+  the PR.
 - Existing configs keep working after an upgrade with nothing for users to do.
 
 ## Checks (run before pushing; CI runs the same)
