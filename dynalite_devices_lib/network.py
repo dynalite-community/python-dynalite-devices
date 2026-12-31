@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .dynet import MAX_TEMPERATURE
 from .errors import NotConnectedError as NotConnectedError  # also for applications
 from .network_config import MAX_PRESET as MAX_PRESET, NetworkConfig
 
@@ -307,6 +308,7 @@ class Area(Observable):
         self._presets: dict[int, Preset] = {}
         self._current_preset: Preset | None = None
         self._channels: dict[int, Channel] = {}
+        self._setpoint: float | None = None
 
     def __repr__(self) -> str:
         """Return a description for logs."""
@@ -370,6 +372,48 @@ class Area(Observable):
             raise ValueError(f"Fade {fade} is not between 0 and {MAX_PRESET_FADE} s")
         self._bridge.check_connected()
         await self._bridge.send_preset(self._number, preset, fade)
+
+    @property
+    def has_setpoint(self) -> bool:
+        """Return whether the area is configured with a temperature setpoint."""
+        return self._bridge.get_setpoint_join(self._number) is not None
+
+    @property
+    def setpoint(self) -> float | None:
+        """Return the last setpoint in degrees Celsius, or None if not known yet.
+
+        This is what the bus or our own commands said. It is never asked for,
+        so it is not known until one of them sets it. None if the area has no
+        setpoint.
+        """
+        return self._setpoint if self.has_setpoint else None
+
+    async def set_setpoint(self, setpoint: float) -> None:
+        """Set the setpoint, in degrees Celsius rounded to hundredths.
+
+        It is sent also if the area has that setpoint already, so that panels
+        that lost it show it again. Return when the packet is sent, with
+        setpoint updated. See Channel.set_level for when it can't be sent.
+
+        Raise ValueError if the area has no setpoint or the value does not fit
+        in a packet, which is from -127.99 to 127.99.
+        """
+        join = self._bridge.get_setpoint_join(self._number)
+        if join is None:
+            raise ValueError(f"Area {self._number} has no setpoint")
+        if not -MAX_TEMPERATURE <= round(setpoint, 2) <= MAX_TEMPERATURE:
+            raise ValueError(
+                f"Setpoint {setpoint} is not between {-MAX_TEMPERATURE} "
+                f"and {MAX_TEMPERATURE}"
+            )
+        self._bridge.check_connected()
+        await self._bridge.send_setpoint(self._number, setpoint, join)
+
+    def setpoint_changed(self, setpoint: float) -> None:
+        """Handle a new setpoint. Only for use by the library."""
+        if setpoint != self._setpoint:
+            self._setpoint = setpoint
+            self._notify()
 
     def preset_recalled(self, preset: int | None) -> None:
         """Handle that a preset was recalled. Only for use by the library.

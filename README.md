@@ -32,6 +32,32 @@ seconds between requests and each panel at most once a minute, while connected.
 A panel becomes unavailable after 3 unanswered requests in a row, and available
 again on its next valid reply. Changes are reported through `update_device_func`.
 
+## Area setpoint
+
+An area can have a temperature setpoint (user preference `0x0D`), for panels that
+show and change one. It is off unless set per area:
+
+```python
+config = {
+    "area": {
+        "193": {
+            "setpoint": True,
+            "setpoint_join": 0xFE,  # optional, default 0xFF
+        },
+    },
+}
+```
+
+With the typed configuration, it is `AreaConfig(setpoint=True, setpoint_join=0xFE)`.
+
+The setpoint follows `1C <area> 0D 48 <whole> <hundredths> <join>` (set, such as a
+press on a panel) and `1C <area> 0D 4A ...` (report) on the bus, whatever their join.
+Bit 7 of `<whole>` is the sign. `area.set_setpoint(24.5)` sends the first with the
+configured join, also when the area has that setpoint already, so that a panel that
+lost it shows it again. The library never asks for it, so it adds no traffic of its
+own, and `area.setpoint` is `None` until the bus or `set_setpoint` gives it. It adds
+no devices: use it from `network.areas` (below).
+
 ## What a device belongs to
 
 Each device says what it belongs to, so an application can group and name
@@ -61,7 +87,9 @@ area.presets[3].name  # "Dim"
 area.current_preset  # Preset, or None if not known yet
 await area.recall_preset(3)  # with the configured fade
 await area.recall_preset(3, fade=2)  # in 2 seconds
-unsubscribe = area.subscribe(on_change)  # when current_preset changes
+unsubscribe = area.subscribe(on_change)  # when current_preset or setpoint changes
+area.setpoint  # in degrees Celsius, or None (see "Area setpoint")
+await area.set_setpoint(24.5)  # only if the area has a setpoint
 
 channel = area.channels[3]
 channel.level  # 0.0 to 1.0, or None if not known yet

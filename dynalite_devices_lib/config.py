@@ -40,6 +40,8 @@ from .const import (
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
+    CONF_SETPOINT,
+    CONF_SETPOINT_JOIN,
     CONF_STATE_TYPE,
     CONF_STOP_PRESET,
     CONF_TEMPERATURE,
@@ -55,6 +57,7 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_PRESETS,
     DEFAULT_QUERY_CHANNEL,
+    DEFAULT_SETPOINT_JOIN,
     DEFAULT_TEMPLATES,
 )
 from .network_config import MAX_PRESET, AreaConfig, NetworkConfig
@@ -225,6 +228,9 @@ class DynaliteConfig:
                 for number, channel in area.channels.items()
             },
         }
+        if area.setpoint:
+            result[CONF_SETPOINT] = True
+            result[CONF_SETPOINT_JOIN] = area.setpoint_join
         if area.cover:
             result.update(
                 {
@@ -470,4 +476,11 @@ class DynaliteConfig:
             # the channels found on the bus later count as well
             result[CONF_QUERY_LOWEST] = True
         result[CONF_QUERY_CHANNEL] = query_channel
+        # Only areas with a setpoint get these, so the others stay as they were
+        if area_config.get(CONF_SETPOINT, False):
+            result[CONF_SETPOINT] = True
+            result[CONF_SETPOINT_JOIN] = DynaliteConfig.configure_byte(
+                area_config.get(CONF_SETPOINT_JOIN, DEFAULT_SETPOINT_JOIN),
+                CONF_SETPOINT_JOIN,
+            )
         return result

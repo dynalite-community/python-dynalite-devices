@@ -13,6 +13,10 @@ import json
 from .opcodes import DeviceOpcodeType, OpcodeType, SyncType
 
 DYNET2_SYNC = 0xAC
+# The join that every packet has, unless it is given another one
+DEFAULT_JOIN = 0xFF
+# The highest temperature a packet has room for: 7 bits of degrees, and hundredths
+MAX_TEMPERATURE = 127.99
 
 
 def dynet2_length(length_byte: int) -> int:
@@ -50,8 +54,9 @@ class DynetPacket:
         area: int = -1,
         command: int = -1,
         data: list[int] | None = None,
+        join: int = DEFAULT_JOIN,
     ) -> None:
-        """Initialize the packet."""
+        """Initialize the packet. A join only goes with area, command and data."""
         # Either msg is defined or area/command/data, but not both
         if msg is None:
             # Can only have one of the two init options
@@ -66,12 +71,13 @@ class DynetPacket:
                 command,
                 data[1],
                 data[2],
-                255,  # join
+                join,
             ]
             self._msg.append(self.calc_sum(self._msg))
         else:
             # Can only have one of the two init options
             assert area == -1 and command == -1 and not data
+            assert join == DEFAULT_JOIN
             if len(msg) != 8:
                 raise PacketError(f"Wrong message size of {len(msg)} - should be 8")
             self._msg = msg
@@ -236,6 +242,27 @@ class DynetPacket:
             area=area,
             command=OpcodeType.FADE_CHANNEL_AREA_TO_PRESET.value,
             data=[channel - 1, preset - 1, fade_time],
+        )
+
+    @staticmethod
+    def set_user_preference_temperature_packet(
+        area: int, preference: int, temperature: float, join: int
+    ) -> "DynetPacket":
+        """Create a packet that sets a user preference that is a temperature.
+
+        It is 1C <area> <preference> 48 <whole> <hundredths> <join>, in degrees
+        Celsius rounded to hundredths. Bit 7 of <whole> is the sign.
+        """
+        hundredths = round(abs(temperature) * 100)
+        assert hundredths <= round(MAX_TEMPERATURE * 100)
+        whole, hundredths = divmod(hundredths, 100)
+        if temperature < 0 and (whole or hundredths):
+            whole |= 0x80
+        return DynetPacket(
+            area=area,
+            command=OpcodeType.SET_USER_PREFERENCE.value,
+            data=[preference, whole, hundredths],
+            join=join,
         )
 
     @staticmethod

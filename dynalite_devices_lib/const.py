@@ -44,6 +44,7 @@ CONF_OPEN_PRESET = "open"
 CONF_PANEL = "panel"
 CONF_POLL_TIMER = "polltimer"
 CONF_PORT = "port"
+CONF_PREFERENCE = "preference"
 CONF_PRESET = "preset"
 CONF_PRESET_LEVELS = "preset_levels"
 CONF_QUERY_CHANNEL = "query_channel"
@@ -52,6 +53,8 @@ CONF_REPORT_CHANNEL = "report_channel"
 CONF_ROOM = "room"
 CONF_ROOM_OFF = "room_off"
 CONF_ROOM_ON = "room_on"
+CONF_SETPOINT = "setpoint"
+CONF_SETPOINT_JOIN = "setpoint_join"
 CONF_SOURCE_AREA = "source_area"
 CONF_STATE_TYPE = "state_type"
 CONF_STATE_VALUE = "state_value"
@@ -62,6 +65,7 @@ CONF_TILT_TIME = "tilt"
 CONF_TIME_COVER = "timecover"
 CONF_TRGT_LEVEL = "target_level"
 CONF_TRIGGER = "trigger"
+CONF_VALUE = "value"
 
 ATTR_BRIGHTNESS = "brightness"
 ATTR_POSITION = "position"
@@ -76,6 +80,7 @@ DEFAULT_PANEL_DEVICE_CODE = 0xFD  # Antumbra panels (DACM)
 DEFAULT_PANEL_STATE_TYPE = 0x12  # physical state type of the panel temperature
 DEFAULT_PORT = 12345
 DEFAULT_QUERY_CHANNEL = 1
+DEFAULT_SETPOINT_JOIN = 0xFF  # the join of every other packet the library sends
 DEFAULT_TEMPLATES: dict[str, dict[str, str | int]] = {
     CONF_ROOM: {CONF_ROOM_ON: "1", CONF_ROOM_OFF: "4"},
     CONF_TRIGGER: {CONF_TRIGGER: "1"},
@@ -105,6 +110,10 @@ EVENT_PRESET = "PRESET"
 EVENT_PACKET = "PACKET"
 EVENT_PHYSICAL_STATE = "PHYSICAL_STATE"
 EVENT_PRESET_LEVEL = "PRESET_LEVEL"
+EVENT_USER_PREFERENCE = "USER_PREFERENCE"
+
+# The user preference of an area that holds its temperature setpoint
+USER_PREFERENCE_SETPOINT = 0x0D
 
 NOTIFICATION_PACKET = "PACKET"
 NOTIFICATION_PRESET = "PRESET"

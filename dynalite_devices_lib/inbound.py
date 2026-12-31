@@ -21,15 +21,18 @@ from .const import (
     CONF_DEVICE_CODE,
     CONF_FADE,
     CONF_LEVEL,
+    CONF_PREFERENCE,
     CONF_PRESET,
     CONF_REPORT_CHANNEL,
     CONF_STATE_TYPE,
     CONF_STATE_VALUE,
     CONF_TRGT_LEVEL,
+    CONF_VALUE,
     EVENT_CHANNEL,
     EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
     EVENT_PRESET_LEVEL,
+    EVENT_USER_PREFERENCE,
 )
 from .dynet import DynetPacket
 from .event import DynetEvent
@@ -104,6 +107,29 @@ class DynetInbound:
     def preset_8(self, packet: DynetPacket) -> DynetEvent:
         """Handle preset 8 in banks of 8."""
         return self.preset(packet)
+
+    @staticmethod
+    def user_preference(packet: DynetPacket) -> DynetEvent:
+        """Report a user preference of an area that was set or reported.
+
+        The packet is 1C <area> <preference> <opcode> <value 1> <value 2> <join>.
+        """
+        return DynetEvent(
+            event_type=EVENT_USER_PREFERENCE,
+            data={
+                CONF_AREA: packet.area,
+                CONF_PREFERENCE: packet.data[0],
+                CONF_VALUE: packet.data[1:3],
+            },
+        )
+
+    def panel_lighting(self, packet: DynetPacket) -> DynetEvent:
+        """Handle opcode 0x48, which sets a user preference."""
+        return self.user_preference(packet)
+
+    def report_user_preference(self, packet: DynetPacket) -> DynetEvent:
+        """Handle a user preference that an area reports."""
+        return self.user_preference(packet)
 
     @staticmethod
     def report_preset(packet: DynetPacket) -> DynetEvent:
