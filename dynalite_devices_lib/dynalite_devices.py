@@ -36,6 +36,7 @@ from .const import (
     CONF_PORT,
     CONF_PRESET,
     CONF_QUERY_CHANNEL,
+    CONF_QUERY_LOWEST,
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
@@ -148,6 +149,7 @@ class DynaliteDevices:
         self._poll_timer = 0.0
         self._default_fade = 0.0
         self._default_query_channel = 0
+        self._set_query_channel: int | None = None
         self._active = ""
         self._auto_discover = None
         self._handle_area_zero = True
@@ -241,6 +243,7 @@ class DynaliteDevices:
         self._handle_area_zero = configurator.handle_area_zero
         self._default_fade = configurator.default_fade
         self._default_query_channel = configurator.default_query_channel
+        self._set_query_channel = configurator.set_query_channel
         self._default_presets = configurator.default_presets
         self._merge_areas(configurator.area)
         self._temperature_panels = configurator.panels
@@ -462,7 +465,7 @@ class DynaliteDevices:
         if self._active not in [ACTIVE_INIT, ACTIVE_ON]:
             return None
         known = {
-            (CONF_AREA, area, self._area[area][CONF_QUERY_CHANNEL])
+            (CONF_AREA, area, self._query_channel(area))
             for area in self._configured_items
         }
         for conf, table in (
@@ -495,7 +498,7 @@ class DynaliteDevices:
         for area, area_config in self._area.items():
             if not active and area not in dropped_areas:
                 continue
-            query_channel = area_config[CONF_QUERY_CHANNEL]
+            query_channel = self._query_channel(area)
             if (
                 known is None
                 or (
@@ -833,7 +836,7 @@ class DynaliteDevices:
             LOGGER.debug("adding area %s that is not in config", area)
             # consider adding default presets to new areas (XXX)
             self._area[area] = DynaliteConfig.configure_area(
-                area, {}, self._default_fade, self._default_query_channel, {}, {}
+                area, {}, self._default_fade, self._set_query_channel, {}, {}
             )
 
     def create_preset_if_new(self, area: int, preset: int) -> None:
@@ -1053,10 +1056,17 @@ class DynaliteDevices:
         self._dynalite.request_area_preset(area, query_channel)
 
     def _query_channel(self, area: int) -> int:
-        """Return the channel that is asked for the preset of an area."""
-        if area in self._area:
-            return self._area[area][CONF_QUERY_CHANNEL]
-        return self._default_query_channel
+        """Return the channel that is asked for the preset of an area.
+
+        Unless one was set, it is the lowest channel the area has now, which
+        includes the ones found on the bus since it was configured.
+        """
+        if area not in self._area:
+            return self._default_query_channel
+        area_config = self._area[area]
+        if area_config.get(CONF_QUERY_LOWEST):
+            return DynaliteConfig.lowest_channel(area_config[CONF_CHANNEL])
+        return area_config[CONF_QUERY_CHANNEL]
 
     async def send_request(self, area: int, channel: int | None) -> None:
         """Ask for a level, or without a channel a preset, and return once sent."""
