@@ -202,6 +202,29 @@ class DynetPacket:
         )
 
     @staticmethod
+    def request_preset_level_packet(
+        area: int, channel: int, preset: int
+    ) -> "DynetPacket":
+        """Create a packet that asks the level a channel has in a preset (0x91)."""
+        return DynetPacket(
+            area=area,
+            command=OpcodeType.REQUEST_PRESET_LEVEL.value,
+            data=[channel - 1, preset - 1, 0],
+        )
+
+    @staticmethod
+    def report_preset_level_packet(
+        area: int, channel: int, preset: int, level: float
+    ) -> "DynetPacket":
+        """Create a packet that reports the level a channel has in a preset (0x92)."""
+        assert 0.0 <= level <= 1.0
+        return DynetPacket(
+            area=area,
+            command=OpcodeType.REPORT_PRESET_LEVEL.value,
+            data=[channel - 1, preset - 1, int(255 - 254 * level)],
+        )
+
+    @staticmethod
     def fade_area_channel_preset_packet(
         area: int, channel: int, preset: int, fade: float
     ) -> "DynetPacket":

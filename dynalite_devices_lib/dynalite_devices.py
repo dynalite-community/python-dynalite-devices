@@ -57,6 +57,7 @@ from .const import (
     EVENT_PACKET,
     EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
+    EVENT_PRESET_LEVEL,
     FACTORY_PRESET_LEVELS,
     LOGGER,
     NOTIFICATION_PACKET,
@@ -156,6 +157,12 @@ class DynaliteDevices:
         self._auto_discover = None
         self._handle_area_zero = True
         self._default_preset_levels = True
+        self._learn_preset_levels = False
+        # The preset levels that the channels reported, by area and channel
+        self._learned_levels: dict[tuple[int, int], dict[int, float]] = {}
+        # The channels that were asked whether they report preset levels, with
+        # the presets to ask once they do
+        self._learning: dict[tuple[int, int], list[int]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._new_device_func = new_device_func
         self._update_device_func = update_device_func
@@ -245,6 +252,7 @@ class DynaliteDevices:
         self._poll_timer = configurator.poll_timer
         self._handle_area_zero = configurator.handle_area_zero
         self._default_preset_levels = configurator.default_preset_levels
+        self._learn_preset_levels = configurator.learn_preset_levels
         self._default_fade = configurator.default_fade
         self._default_query_channel = configurator.default_query_channel
         self._set_query_channel = configurator.set_query_channel
@@ -260,6 +268,7 @@ class DynaliteDevices:
                 self.create_preset_if_new(area, preset)
         # and ask for the initial status of what is new, if needed
         self.request_area_states(known)
+        self._learn_new_channels()
         # register the rooms (switches on presets 1/4)
         # all the devices should be created for channels and presets
         self.register_rooms()
@@ -773,6 +782,9 @@ class DynaliteDevices:
             self.handle_channel_change(event)
             if old_network is not None:
                 self._announce_changes(old_network)
+        elif event.event_type == EVENT_PRESET_LEVEL:
+            LOGGER.debug("Received PRESET_LEVEL message")
+            self.handle_preset_level(event)
         elif event.event_type == EVENT_PHYSICAL_STATE:
             LOGGER.debug("Received PHYSICAL_STATE message")
             self.handle_physical_state(event)
@@ -885,7 +897,9 @@ class DynaliteDevices:
         Without settings for it, this is what was learned from the device, and
         else the factory level of presets 1-8, if default_preset_levels is on.
         """
-        # Levels learned from the device go here, before the factory ones (#57)
+        level = self._learned_levels.get((area, channel), {}).get(preset)
+        if level is not None:
+            return level
         if self._default_preset_levels:
             return FACTORY_PRESET_LEVELS.get(preset)
         return None
@@ -907,6 +921,57 @@ class DynaliteDevices:
             ):
                 continue
             self._update_channel(area, channel, level, level)
+
+    def _learn_new_channels(self) -> None:
+        """Ask each light and switch channel that was not asked yet for its levels.
+
+        Only if learn_preset_levels is on. A channel is first asked for preset
+        1, and for its other presets only once it answers: some load controllers
+        never answer, and then that is all that is sent for it. The queries wait
+        until nothing else does.
+        """
+        if not self._learn_preset_levels:
+            return
+        for area, channels in sorted(self._added_channels.items()):
+            area_config = self._area.get(area, {})
+            if area_config.get(CONF_TEMPLATE) == CONF_TIME_COVER:
+                continue
+            for channel in sorted(channels):
+                channel_config = area_config.get(CONF_CHANNEL, {}).get(channel)
+                if channel_config is None or (area, channel) in self._learning:
+                    continue
+                self._learning[area, channel] = self._presets_to_learn(
+                    area, channel_config
+                )
+                self._dynalite.request_preset_level(area, channel, 1)
+
+    def _presets_to_learn(self, area: int, channel_config: dict[str, Any]) -> list[int]:
+        """Return the presets to ask a channel for, after preset 1.
+
+        That is presets 2-8, and the others that its area or its base link
+        area has.
+        """
+        presets = set(FACTORY_PRESET_LEVELS)
+        for linked_area in (area, channel_config.get(CONF_BASE_LINK_AREA)):
+            if linked_area is not None:
+                presets.update(self._area.get(linked_area, {}).get(CONF_PRESET, {}))
+        return sorted(presets - {1})
+
+    def handle_preset_level(self, event: DynetEvent) -> None:
+        """Keep the level that a channel reported for a preset.
+
+        After the first answer of a channel that is being learned, ask it for
+        its other presets.
+        """
+        assert event.data
+        key = (event.data[CONF_AREA], event.data[CONF_CHANNEL])
+        preset = event.data[CONF_PRESET]
+        self._learned_levels.setdefault(key, {})[preset] = event.data[CONF_LEVEL]
+        presets = self._learning.get(key)
+        if presets and preset == 1:
+            self._learning[key] = []
+            for other in presets:
+                self._dynalite.request_preset_level(*key, other)
 
     def ensure_area(self, area: int) -> None:
         """Configure a default area if it is not yet in config."""

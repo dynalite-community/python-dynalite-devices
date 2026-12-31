@@ -20,6 +20,7 @@ from .const import (
     CONF_CHANNEL,
     CONF_DEVICE_CODE,
     CONF_FADE,
+    CONF_LEVEL,
     CONF_PRESET,
     CONF_STATE_TYPE,
     CONF_STATE_VALUE,
@@ -27,6 +28,7 @@ from .const import (
     EVENT_CHANNEL,
     EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
+    EVENT_PRESET_LEVEL,
 )
 from .dynet import DynetPacket
 from .event import DynetEvent
@@ -112,6 +114,20 @@ class DynetInbound:
                 CONF_AREA: packet.area,
                 CONF_PRESET: preset,
                 CONF_ACTION: CONF_ACTION_REPORT,
+            },
+        )
+
+    @staticmethod
+    def report_preset_level(packet: DynetPacket) -> DynetEvent:
+        """Report the level that a channel has in a preset."""
+        return DynetEvent(
+            event_type=EVENT_PRESET_LEVEL,
+            data={
+                CONF_AREA: packet.area,
+                CONF_CHANNEL: packet.data[0] + 1,
+                CONF_PRESET: packet.data[1] + 1,
+                # 0x01 is 100 % and 0xFF is 0 %, as in channel level reports
+                CONF_LEVEL: min((255 - packet.data[2]) / 254, 1.0),
             },
         )
 

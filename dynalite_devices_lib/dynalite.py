@@ -271,6 +271,11 @@ class Dynalite:
         packet = DynetPacket.request_area_preset_packet(area, query_channel)
         self._add_query(packet, kind, is_refresh)
 
+    def request_preset_level(self, area: int, channel: int, preset: int) -> None:
+        """Ask for the level of a channel in a preset, after everything else."""
+        packet = DynetPacket.request_preset_level_packet(area, channel, preset)
+        self._add_query(packet, Kind.LEARN)
+
     async def send_request(self, packet: DynetPacket) -> None:
         """Request a state for the application, and return once it is sent."""
         await self.scheduler.send(packet, Kind.REQUEST)

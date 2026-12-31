@@ -92,6 +92,8 @@ class OpcodeType(Enum):
     SET_CHANNEL_2_TO_LEVEL_WITH_FADE = 129
     SET_CHANNEL_3_TO_LEVEL_WITH_FADE = 130
     SET_CHANNEL_4_TO_LEVEL_WITH_FADE = 131
+    REQUEST_PRESET_LEVEL = 145  # 0x91
+    REPORT_PRESET_LEVEL = 146  # 0x92
 
     @classmethod
     def has_value(cls, value: int) -> bool:

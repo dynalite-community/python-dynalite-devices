@@ -8,6 +8,7 @@ from .const import (
     ACTIVE_INIT,
     ACTIVE_OFF,
     ACTIVE_ON,
+    DEFAULT_LEARN_PRESET_LEVELS,
     DEFAULT_PANEL_STATE_TYPE,
 )
 
@@ -130,3 +131,6 @@ class NetworkConfig:
     handle_area_zero: bool = True
     # Whether a channel without its own level in presets 1-8 takes the factory one
     default_preset_levels: bool = True
+    # Whether to ask each light and switch channel once for its preset levels.
+    # Off by default, as that adds bus traffic.
+    learn_preset_levels: bool = DEFAULT_LEARN_PRESET_LEVELS
