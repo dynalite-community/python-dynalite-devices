@@ -347,7 +347,9 @@ class Area(Observable):
     def current_preset(self) -> Preset | None:
         """Return the last preset recalled in the area, or None if not known yet.
 
-        This is what the bus or our own commands said. It does not follow a
+        This is what the bus or our own commands said. In an area with channels,
+        it is the preset that all of them are in, as far as known, and None
+        when they are in different ones. It does not follow a
         preset switch that is turned off or gets a restored state, because
         neither changes anything in the area.
         """
@@ -369,10 +371,13 @@ class Area(Observable):
         self._bridge.check_connected()
         await self._bridge.send_preset(self._number, preset, fade)
 
-    def preset_recalled(self, preset: int) -> None:
-        """Handle that a preset was recalled. Only for use by the library."""
+    def preset_recalled(self, preset: int | None) -> None:
+        """Handle that a preset was recalled. Only for use by the library.
+
+        None means that the channels of the area are not all in one preset.
+        """
         old_preset = self._current_preset
-        self._current_preset = self._get_preset(preset)
+        self._current_preset = None if preset is None else self._get_preset(preset)
         if self._current_preset is not old_preset:
             self._notify()
 
