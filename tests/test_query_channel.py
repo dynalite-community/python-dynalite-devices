@@ -146,3 +146,61 @@ def test_typed_query_channel(query_channel, area_12, area_13):
     config = DynaliteConfig.from_network(network, {})
     assert config.area[12][dyn_const.CONF_QUERY_CHANNEL] == area_12
     assert config.area[13][dyn_const.CONF_QUERY_CHANNEL] == area_13
+
+
+def report(area, channel):
+    """Return a report of a channel level, which makes the channel known."""
+    return DynetPacket.report_channel_level_packet(area, channel, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("area_settings", "default", "channels", "expected"),
+    [
+        (None, None, [2], 2),
+        (None, None, [3, 2], 2),
+        (None, None, [], 1),
+        (None, 4, [2], 4),
+        ({dyn_const.CONF_QUERY_CHANNEL: 5}, None, [2], 5),
+        ({dyn_const.CONF_CHANNEL: {"3": {}}}, None, [5], 3),
+        ({dyn_const.CONF_CHANNEL: {"3": {}}}, None, [2], 2),
+    ],
+    ids=[
+        "discovered",
+        "lowest-discovered",
+        "none",
+        "default-wins",
+        "area-wins",
+        "configured-lower",
+        "discovered-lower",
+    ],
+)
+async def test_discovered_channels_count(
+    mock_gateway, area_settings, default, channels, expected
+):
+    """Test that the query asks the lowest channel the area has when it is sent."""
+    config = {
+        dyn_const.CONF_ACTIVE: dyn_const.ACTIVE_INIT,
+        dyn_const.CONF_AUTO_DISCOVER: True,
+    }
+    if area_settings is not None:
+        config[dyn_const.CONF_AREA] = {
+            "20": {dyn_const.CONF_NO_DEFAULT: True, **area_settings}
+        }
+    if default is not None:
+        config[dyn_const.CONF_DEFAULT] = {dyn_const.CONF_QUERY_CHANNEL: default}
+    configured = (area_settings or {}).get(dyn_const.CONF_CHANNEL, {})
+    mock_gateway.configure_dyn_dev(config, len(configured))
+    assert await mock_gateway.async_setup_dyn_dev()
+    await mock_gateway.check_single_update(None)
+    for channel in channels:
+        await mock_gateway.receive(report(20, channel))
+    if not channels:  # a preset makes the area known
+        await mock_gateway.receive(DynetPacket.report_area_preset_packet(20, 1))
+    await sent(mock_gateway)
+    await _reconnect(mock_gateway)
+    assert (await sent(mock_gateway))[0] == query(20, expected)
+    mock_gateway.dyn_dev.request_area_preset(20, None)
+    assert await sent(mock_gateway) == [query(20, expected)]
+    ignore_callbacks(mock_gateway)
+    mock_gateway.new_dev_func.reset_mock()

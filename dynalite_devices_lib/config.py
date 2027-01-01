@@ -1,5 +1,6 @@
 """Configure the areas, presets, and channels."""
 
+from collections.abc import Collection
 from typing import Any
 
 from .const import (
@@ -32,6 +33,7 @@ from .const import (
     CONF_PORT,
     CONF_PRESET,
     CONF_QUERY_CHANNEL,
+    CONF_QUERY_LOWEST,
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
@@ -98,6 +100,9 @@ class DynaliteConfig:
         self.default_query_channel = int(
             DEFAULT_QUERY_CHANNEL if user_query_channel is None else user_query_channel
         )
+        self.set_query_channel = (
+            None if user_query_channel is None else self.default_query_channel
+        )
         # create the templates
         config_templates = config.get(CONF_TEMPLATE, {})
         templates: dict[str, dict[str, str | int]] = {}
@@ -126,7 +131,7 @@ class DynaliteConfig:
                 area,
                 area_config,
                 self.default_fade,
-                None if user_query_channel is None else self.default_query_channel,
+                self.set_query_channel,
                 templates,
                 self.default_presets,
             )
@@ -318,6 +323,11 @@ class DynaliteConfig:
         return result
 
     @staticmethod
+    def lowest_channel(channels: Collection[int]) -> int:
+        """Return the lowest of the channels, or the default one without any."""
+        return min(channels) if channels else DEFAULT_QUERY_CHANNEL
+
+    @staticmethod
     def configure_area(
         area: int,
         area_config: dict[str, Any],
@@ -395,9 +405,9 @@ class DynaliteConfig:
             query_channel = int(area_config[CONF_QUERY_CHANNEL])
         elif default_query_channel is not None:
             query_channel = default_query_channel
-        elif area_channels:
-            query_channel = min(area_channels)
         else:
-            query_channel = DEFAULT_QUERY_CHANNEL
+            query_channel = DynaliteConfig.lowest_channel(area_channels)
+            # the channels found on the bus later count as well
+            result[CONF_QUERY_LOWEST] = True
         result[CONF_QUERY_CHANNEL] = query_channel
         return result

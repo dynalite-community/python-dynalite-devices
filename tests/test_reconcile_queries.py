@@ -117,4 +117,4 @@ def test_everything_after_reconnect():
     app.channel(2, 3)
     app.dyn._dynalite.reset_mock()
     app.dyn.request_area_states(after_reconnect=True)
-    assert asked(app.dyn._dynalite) == ([(1, 1), (2, 1)], [(1, 1), (2, 3)])
+    assert asked(app.dyn._dynalite) == ([(1, 1), (2, 3)], [(1, 1), (2, 3)])
