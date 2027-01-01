@@ -216,8 +216,20 @@ When a preset is selected in area 97, every area whose configured channels all h
 base link area 97 takes it as well: its preset switches, room switch, cover and
 `current_preset` follow, and it gets its own `PRESET` notification with
 `"source_area": 97` (`PresetRecalled.source_area` in `subscribe_presets`). An area
-that has only some of its channels linked keeps its preset. A reported preset of
+that has only some of its channels linked gets no notification, and shows no preset
+while its channels are in different ones (see "Presets of channels"). A reported preset of
 area 97 is not passed on, as it is only the answer of one of its own channels.
+
+## Presets of channels
+
+A load controller keeps the current preset of each channel, not of the area. So an
+area with channels shows a preset (its preset switches, room switch and
+`current_preset`) only when all its channels whose preset is known are in it, and
+none when they are in different ones, for example after a preset of a base link
+area that only some of them have. A channel's preset is known from a selected
+preset that reaches it, or from its answer to "request preset", which names the
+channel. An area without channels, and a time cover, show the last preset on the
+bus, as before. Notifications stay per area, as the bus messages are.
 
 ## Area 0
 

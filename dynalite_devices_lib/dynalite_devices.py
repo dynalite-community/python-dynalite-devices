@@ -38,6 +38,7 @@ from .const import (
     CONF_PRESET_LEVELS,
     CONF_QUERY_CHANNEL,
     CONF_QUERY_LOWEST,
+    CONF_REPORT_CHANNEL,
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
@@ -185,6 +186,8 @@ class DynaliteDevices:
         self.network = DynetNetwork(self)  # public
         # The last preset that was selected or reported in each area
         self._last_presets: dict[int, int] = {}
+        # The current preset of each channel, by area and channel, as far as known
+        self._channel_presets: dict[tuple[int, int], int] = {}
         self._areas: dict[int, Area] = {}
         self._panels: dict[PanelKey, Panel] = {}
         self._temperature_panels: dict[PanelKey, dict[str, Any]] = {}
@@ -756,6 +759,7 @@ class DynaliteDevices:
             LOGGER.debug("Received PRESET message")
             assert event.data
             old_network = self._network_settings() if self._auto_discover else None
+            reached_areas = self._set_channel_presets(event)
             self.handle_preset_selection(event)
             # Only a selected preset reaches other areas. A report is the answer of
             # one channel of this area, and says nothing about the linked ones.
@@ -766,6 +770,15 @@ class DynaliteDevices:
             )
             for linked_event in linked_events:
                 self.handle_preset_selection(linked_event)
+            # An area that only some of its channels were reached in has no
+            # event of its own, but its preset can change all the same
+            handled = {
+                preset_event.data[CONF_AREA]
+                for preset_event in [event, *linked_events]
+                if preset_event.data
+            }
+            for area in sorted(reached_areas - handled):
+                self._show_channels_preset(area)
             if event.data.get(CONF_ACTION) != CONF_ACTION_REPORT:
                 self._apply_preset_levels(
                     event.data[CONF_AREA], event.data[CONF_PRESET]
@@ -849,6 +862,53 @@ class DynaliteDevices:
             )
             for area in reached
         ]
+
+    def _set_channel_presets(self, event: DynetEvent) -> set[int]:
+        """Keep the preset of each channel that a preset event is about.
+
+        A selected preset reaches the channels that it moves, and a reported one
+        is the preset of the channel that was asked. Return their areas.
+        """
+        assert event.data
+        area = event.data[CONF_AREA]
+        preset = event.data[CONF_PRESET]
+        if event.data.get(CONF_ACTION) == CONF_ACTION_REPORT:
+            channels = [(area, event.data.get(CONF_REPORT_CHANNEL, 1))]
+        else:
+            channels = self._reached_channels(area)
+        for channel in channels:
+            self._channel_presets[channel] = preset
+        return {channel_area for channel_area, _ in channels}
+
+    def _channels_preset(self, area: int, preset: int | None) -> int | None:
+        """Return the preset that an area shows, given the last one on the bus.
+
+        A load controller keeps a preset per channel. So an area with channels
+        shows a preset only when all its channels whose preset is known are in
+        it, and none otherwise. Without such channels, and for a time cover,
+        whose presets are moves, it shows the last preset on the bus.
+        """
+        if self._area.get(area, {}).get(CONF_TEMPLATE) == CONF_TIME_COVER:
+            return preset
+        configured = self._area.get(area, {}).get(CONF_CHANNEL, {})
+        known = {
+            self._channel_presets[area, channel]
+            for channel in self._added_channels.get(area, {})
+            if channel in configured and (area, channel) in self._channel_presets
+        }
+        if not known:
+            return preset
+        return known.pop() if len(known) == 1 else None
+
+    def _show_channels_preset(self, area: int) -> None:
+        """Show the preset of an area's channels, after only some of them moved."""
+        shown = self._channels_preset(area, self._last_presets.get(area))
+        for preset, device in self._added_presets.get(area, {}).items():
+            was_on = device.is_on
+            device.set_level(1 if preset == shown else 0)
+            if device.is_on != was_on:
+                self.update_device(device)
+        self.get_area(area).preset_recalled(shown)
 
     def _reached_channels(self, source_area: int) -> list[tuple[int, int]]:
         """Return the channels that a preset selected in an area moves.
@@ -1017,14 +1077,15 @@ class DynaliteDevices:
         self._last_presets[area] = preset
         self.create_preset_if_new(area, preset)
         # Update all the preset devices
+        shown = self._channels_preset(area, preset)
         for cur_preset_in_area in self._added_presets[area]:
             device = self._added_presets[area][cur_preset_in_area]
-            if cur_preset_in_area == preset:
+            if cur_preset_in_area == shown:
                 device.set_level(1)
             else:
                 device.set_level(0)
             self.update_device(device)
-        self.get_area(area).preset_recalled(preset)
+        self.get_area(area).preset_recalled(shown)
         # If active is set to full, query all channels in the area after a
         # preset was selected, or when a report shows a preset other than the
         # last known one (a change we missed). The first report and the

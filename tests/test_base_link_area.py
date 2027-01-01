@@ -93,7 +93,11 @@ async def turn_on(gateway, *areas):
 
 @pytest.mark.asyncio
 async def test_preset_reaches_linked_area(mock_gateway):
-    """Test that only an area whose channels are all linked takes the preset."""
+    """Test that only an area whose channels are all linked takes the preset.
+
+    In the partly linked area, the channels are now in different presets, so it
+    shows none, and gets no notification.
+    """
     devices = await start(mock_gateway, config_with(**LINKED_AREAS))
     room = devices["2_room_switch"]
     await turn_on(mock_gateway, 2, 3, 5, 6)
@@ -104,14 +108,17 @@ async def test_preset_reaches_linked_area(mock_gateway):
     await mock_gateway.receive(packet)
     assert not room.is_on
     assert current_preset(mock_gateway, 2) == 4
-    for area in (3, 5, 6):
+    assert current_preset(mock_gateway, 3) is None
+    assert not devices["3_preset_1"].is_on
+    assert not devices["3_preset_4"].is_on
+    for area in (5, 6):
         assert current_preset(mock_gateway, area) == 1
         assert devices[f"{area}_preset_1"].is_on
         assert not devices[f"{area}_preset_4"].is_on
     # The linked channels, also the one of area 3, go to the factory level of 4
     linked_channels = ["2_channel_1", "2_channel_2", "3_channel_1"]
     await mock_gateway.check_updates(
-        [room, *(devices[channel] for channel in linked_channels)], True
+        [room, devices["3_preset_1"], *(devices[c] for c in linked_channels)], True
     )
     await mock_gateway.check_notifications(
         [

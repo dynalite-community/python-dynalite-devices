@@ -153,9 +153,8 @@ async def test_report_does_not_set_levels(mock_gateway):
 async def test_base_link_area_sets_linked_channels(mock_gateway):
     """Test that a select in a base link area sets each linked channel.
 
-    That includes the linked channel of a partly linked area, whose preset
-    stays. A channel that is not linked stays too, and so does a switch's
-    on/off from a level above 0.
+    That includes the linked channel of a partly linked area. A channel that is
+    not linked stays, and a switch is on from a level above 0.
     """
     devices = await start(mock_gateway, config_with(**AREAS))
     await select(mock_gateway, BLA, 1)
@@ -164,7 +163,6 @@ async def test_base_link_area_sets_linked_channels(mock_gateway):
     assert devices["5_channel_2"].is_on
     assert channel_level(mock_gateway, 5, 2) == 0.7
     assert devices["2_channel_1"].brightness == 0
-    assert not devices["3_preset_1"].is_on
     await check_changed(
         mock_gateway, devices, "3_channel_1", "5_channel_1", "5_channel_2"
     )

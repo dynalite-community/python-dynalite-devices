@@ -22,6 +22,7 @@ from .const import (
     CONF_FADE,
     CONF_LEVEL,
     CONF_PRESET,
+    CONF_REPORT_CHANNEL,
     CONF_STATE_TYPE,
     CONF_STATE_VALUE,
     CONF_TRGT_LEVEL,
@@ -106,7 +107,11 @@ class DynetInbound:
 
     @staticmethod
     def report_preset(packet: DynetPacket) -> DynetEvent:
-        """Report the current preset of an area."""
+        """Report the current preset of a channel of an area.
+
+        The channel that was asked is in byte 4. The answer is for it alone, as
+        the load controllers keep a preset per channel.
+        """
         preset = packet.data[0] + 1
         return DynetEvent(
             event_type=EVENT_PRESET,
@@ -114,6 +119,7 @@ class DynetInbound:
                 CONF_AREA: packet.area,
                 CONF_PRESET: preset,
                 CONF_ACTION: CONF_ACTION_REPORT,
+                CONF_REPORT_CHANNEL: packet.data[1] + 1,
             },
         )
 

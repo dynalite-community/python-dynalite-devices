@@ -48,6 +48,7 @@ CONF_PRESET = "preset"
 CONF_PRESET_LEVELS = "preset_levels"
 CONF_QUERY_CHANNEL = "query_channel"
 CONF_QUERY_LOWEST = "query_lowest"  # internal: no query channel was set
+CONF_REPORT_CHANNEL = "report_channel"
 CONF_ROOM = "room"
 CONF_ROOM_OFF = "room_off"
 CONF_ROOM_ON = "room_on"
