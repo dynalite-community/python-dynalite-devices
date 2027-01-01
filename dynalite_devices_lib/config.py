@@ -10,6 +10,7 @@ from .const import (
     CONF_AREA,
     CONF_AREA_OVERRIDE,
     CONF_AUTO_DISCOVER,
+    CONF_BASE_LINK_AREA,
     CONF_CHANNEL,
     CONF_CHANNEL_COVER,
     CONF_CHANNEL_TYPE,
@@ -181,7 +182,11 @@ class DynaliteConfig:
             },
             CONF_CHANNEL: {
                 number: _without_none(
-                    {CONF_NAME: channel.name, CONF_FADE: channel.fade}
+                    {
+                        CONF_NAME: channel.name,
+                        CONF_FADE: channel.fade,
+                        CONF_BASE_LINK_AREA: channel.base_link_area,
+                    }
                 )
                 for number, channel in area.channels.items()
             },
@@ -209,6 +214,18 @@ class DynaliteConfig:
             result = int(value)
         if not 0 <= result <= 255:
             raise ValueError(f"{conf} must be 0-255, got {value}")
+        return result
+
+    @staticmethod
+    def configure_base_link_area(value: float | str) -> int:
+        """Return a base link area, which can be any area but 0 (all areas)."""
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError(f"{CONF_BASE_LINK_AREA} must be 1-255, got {value}")
+        result = DynaliteConfig.configure_byte(
+            value if isinstance(value, str) else int(value), CONF_BASE_LINK_AREA
+        )
+        if result == 0:
+            raise ValueError(f"{CONF_BASE_LINK_AREA} must be 1-255, got {value}")
         return result
 
     @staticmethod
@@ -272,14 +289,22 @@ class DynaliteConfig:
         default_fade: float,
         hidden: bool = False,
     ) -> dict[str, str | float | bool]:
-        """Return the configuration of a channel."""
-        result = {
+        """Return the configuration of a channel.
+
+        A channel with a base link area also follows the presets sent to that
+        area, as the load controller does.
+        """
+        result: dict[str, str | float | bool] = {
             CONF_NAME: channel_config.get(CONF_NAME, f"Channel {channel}"),
             CONF_FADE: channel_config.get(CONF_FADE, default_fade),
             CONF_CHANNEL_TYPE: channel_config.get(
                 CONF_CHANNEL_TYPE, DEFAULT_CHANNEL_TYPE
             ),
         }
+        if channel_config.get(CONF_BASE_LINK_AREA) is not None:
+            result[CONF_BASE_LINK_AREA] = DynaliteConfig.configure_base_link_area(
+                channel_config[CONF_BASE_LINK_AREA]
+            )
         if hidden:
             result[CONF_HIDDEN_ENTITY] = True
         return result

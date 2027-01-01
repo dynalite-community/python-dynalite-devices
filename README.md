@@ -196,6 +196,29 @@ answers to the library's own questions after a reconnect are left out. To follow
 current preset of one area, use `area.subscribe`, which does get a change found that
 way.
 
+## Base link areas
+
+A load controller can give a channel a base link area. A preset sent to that area
+reaches the channel as if it were sent to the channel's own area, and the bus
+carries nothing for the channel's area. Tell the library with `base_link_area` on
+the channel (1-255):
+
+```python
+config = {
+    "area": {
+        "2": {"channel": {"1": {"base_link_area": 97}, "2": {"base_link_area": 97}}}
+    }
+}
+# or typed: AreaConfig(channels={1: ChannelConfig(base_link_area=97), ...})
+```
+
+When a preset is selected in area 97, every area whose configured channels all have
+base link area 97 takes it as well: its preset switches, room switch, cover and
+`current_preset` follow, and it gets its own `PRESET` notification with
+`"source_area": 97` (`PresetRecalled.source_area` in `subscribe_presets`). An area
+that has only some of its channels linked keeps its preset. A reported preset of
+area 97 is not passed on, as it is only the answer of one of its own channels.
+
 ## Forgetting a device
 
 `DynaliteDevices.forget_device(unique_id)` drops a device from the library, for

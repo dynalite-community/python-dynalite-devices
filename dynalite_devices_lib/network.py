@@ -64,6 +64,8 @@ class PresetRecalled:
     preset: int
     # Whether the area only answered what its preset is. Nobody recalled it then
     reported: bool = False
+    # The base link area the preset was sent to, if it reached this area that way
+    source_area: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -148,10 +150,14 @@ class DynetNetwork:
         """
         return self._preset_subscribers.add(callback)
 
-    def preset_recalled(self, area: int, preset: int, reported: bool) -> None:
+    def preset_recalled(
+        self, area: int, preset: int, reported: bool, source_area: int | None = None
+    ) -> None:
         """Tell the subscribers about a preset. Only for use by the library."""
         self._preset_subscribers.tell(
-            PresetRecalled(area=area, preset=preset, reported=reported)
+            PresetRecalled(
+                area=area, preset=preset, reported=reported, source_area=source_area
+            )
         )
 
     async def request_preset(self, area: int) -> None:
