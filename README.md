@@ -89,9 +89,9 @@ then. They raise `NotConnectedError` when there is no connection to the gateway.
 the connection is lost while a command waits for its turn, it is still sent if the
 connection is back within 10 seconds of giving the command. Otherwise the command
 raises that error too, and nothing changes. No error only means that the packet was
-sent, as the gateway does not confirm commands. Recalling a preset does not
-change `level`: the levels in a preset are stored in the Dynalite devices, so they
-are only known once a channel reports its level.
+sent, as the gateway does not confirm commands. Recalling a preset changes
+`level` only for the channels whose level in that preset is known (see "Preset
+levels"): the levels in a preset are stored in the Dynalite devices.
 
 A cover does not report its position, so the library estimates it from how long
 the cover moves. An application that keeps the position over a restart can give it
@@ -175,8 +175,8 @@ of the gateway. `devices.network.subscribe_changes(callback)` passes on the same
 changes, and also what autodiscovery finds and what is forgotten.
 
 Not everything in the dict configuration has a typed setting: there are no channel
-types, cover classes, templates other than the time cover, default presets or preset
-levels. So the devices made from a typed configuration are only lights, preset
+types, cover classes, templates other than the time cover, default presets or the
+area-level preset `level` (`ChannelConfig.preset_levels` is there). So the devices made from a typed configuration are only lights, preset
 switches and shutters. Only use it in an application that decides those things
 itself, from `network.areas`.
 
@@ -228,6 +228,27 @@ area or not. So every configured area takes it the same way, with
 (`NetworkConfig(handle_area_zero=False)`); area 0 is then just another area, as
 before. With `active: on`, every configured channel is asked for its level after
 such a preset, one query at a time like all the others.
+
+## Preset levels
+
+A load controller stores a level for each channel in each preset, and a selected
+preset moves the channel to it. Tell the library with `preset_levels` on the
+channel, a level from 0.0 to 1.0 for each preset:
+
+```python
+config = {"area": {"2": {"channel": {"1": {"preset_levels": {"1": 0.8, "4": 0}}}}}}
+# or typed: ChannelConfig(preset_levels={1: 0.8, 4: 0})
+```
+
+When a preset is selected, every channel it reaches (those of its area, those with
+it as their base link area, and every channel for area 0) goes to its level in it,
+as if the channel had reported it: the light or switch and `channel.level` follow.
+A channel whose level is not known, or that is a time cover's channel, is left
+alone. A reported preset sets no levels, as it only answers a query. With
+`active: on`, the channels are still asked for their levels after the preset.
+
+The level also comes first when a channel is told to go to a preset, before the
+preset's own `level`.
 
 ## Forgetting a device
 

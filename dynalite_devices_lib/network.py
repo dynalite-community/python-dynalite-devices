@@ -5,14 +5,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .errors import NotConnectedError as NotConnectedError  # also for applications
-from .network_config import NetworkConfig
+from .network_config import MAX_PRESET as MAX_PRESET, NetworkConfig
 
 if TYPE_CHECKING:  # pragma: no cover
     from .dynalite_devices import DynaliteDevices
     from .timed_cover import TimedCover
 
 # What fits in a packet that recalls a preset
-MAX_PRESET = 2048  # 256 banks of 8
 MAX_PRESET_FADE = 1310.7  # seconds: two bytes, in steps of 0.02
 
 
@@ -257,8 +256,8 @@ class Channel(Observable):
 
         This is what the bus or our own commands said. During a fade it is the
         level in the last report, or the target if we only saw the command.
-        Recalling a preset does not change it, because the levels in a preset
-        are stored in the Dynalite devices.
+        A selected preset that reaches the channel sets it to the channel's
+        level in that preset, if that is known; otherwise it stays.
         """
         return self._level
 
