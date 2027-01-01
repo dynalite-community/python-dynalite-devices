@@ -793,6 +793,7 @@ class DynaliteDevices:
             LOGGER.debug("Received CHANNEL message")
             old_network = self._network_settings() if self._auto_discover else None
             self.handle_channel_change(event)
+            self._follow_linked_channels(event)
             if old_network is not None:
                 self._announce_changes(old_network)
         elif event.event_type == EVENT_PRESET_LEVEL:
@@ -1200,6 +1201,58 @@ class DynaliteDevices:
                     )
                 if target_level is not None:
                     self._update_channel(area, cur_channel, target_level, target_level)
+
+    def _follow_linked_channels(self, event: DynetEvent) -> None:
+        """Apply a channel command sent to an area to the channels linked to it.
+
+        A load controller takes a channel level or stop sent to a channel's base
+        link area as one sent to its own area, for the channel with the same
+        number, and the bus carries nothing for the channel's area. Without a
+        channel, a stop is for all of them. A time cover with that base link
+        area moves toward the level on its cover channel, as for a channel report
+        that shows it moving, and stops on a stop. Reports and preset fades are
+        not passed on.
+        """
+        assert event.data
+        action = event.data[CONF_ACTION]
+        if action not in (CONF_ACTION_CMD, CONF_ACTION_STOP):
+            return
+        source_area = event.data[CONF_AREA]
+        channel = event.data.get(CONF_CHANNEL)
+        level = 0.0
+        if action == CONF_ACTION_CMD:
+            # A raw level of 0 on the bus is just over 1.0
+            level = min((255 - event.data[CONF_TRGT_LEVEL]) / 254, 1.0)
+        for area, area_config in sorted(self._area.items()):
+            if area == source_area:
+                continue
+            if area_config.get(CONF_TEMPLATE) == CONF_TIME_COVER:
+                cover_channel = area_config.get(CONF_CHANNEL_COVER, 0)
+                if (
+                    area_config.get(CONF_BASE_LINK_AREA) == source_area
+                    and cover_channel
+                    and channel in (None, cover_channel)
+                    and area in self._covers
+                ):
+                    cover = self._covers[area]
+                    if action == CONF_ACTION_CMD:
+                        cover.move_to(level)
+                    else:
+                        cover.halt()
+                continue
+            for number, device in sorted(self._added_channels.get(area, {}).items()):
+                channel_config = area_config.get(CONF_CHANNEL, {}).get(number)
+                if (
+                    channel_config is None
+                    or channel not in (None, number)
+                    or channel_config.get(CONF_BASE_LINK_AREA) != source_area
+                ):
+                    continue
+                if action == CONF_ACTION_CMD:
+                    self._update_channel(area, number, level, level)
+                else:
+                    device.stop_fade()
+                    self.update_device(device)
 
     def _update_channel(
         self, area: int, channel: int, actual_level: float, target_level: float
