@@ -220,6 +220,20 @@ that has only some of its channels linked gets no notification, and shows no pre
 while its channels are in different ones (see "Presets of channels"). A reported preset of
 area 97 is not passed on, as it is only the answer of one of its own channels.
 
+A time cover's channels are usually not in the configuration, so set its base link
+area on the area instead, next to `channelcover`:
+
+```python
+config = {
+    "area": {"3": {"template": "timecover", "channelcover": 2, "base_link_area": 97}}
+}
+# or typed: AreaConfig(cover=TimedCoverConfig(channel=2, base_link_area=97))
+```
+
+The cover then follows the open, close and stop presets of area 97 as moves, with
+the same `PRESET` notification, and no channel entity is added. The area setting is
+only read for a time cover.
+
 ## Presets of channels
 
 A load controller keeps the current preset of each channel, not of the area. So an

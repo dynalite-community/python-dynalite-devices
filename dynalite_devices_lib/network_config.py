@@ -79,11 +79,16 @@ class TimedCoverConfig:
     duration: float = 60
     # Seconds to tilt completely, or 0 without tilt
     tilt_duration: float = 0
+    # The base link area of the cover's channels in their load controller, if
+    # any. A preset sent to it moves the cover as one sent to its own area.
+    base_link_area: int | None = None
 
     def __post_init__(self) -> None:
-        """Check the durations."""
+        """Check the durations and the base link area."""
         if self.duration <= 0 or self.tilt_duration < 0:
             raise ValueError("A cover needs time to move")
+        if self.base_link_area is not None and not 1 <= self.base_link_area <= 255:
+            raise ValueError(f"A base link area is 1-255, got {self.base_link_area}")
 
 
 @dataclass(frozen=True, kw_only=True)
