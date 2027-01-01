@@ -8,6 +8,7 @@ from .config import DynaliteConfig
 from .const import (
     ACTIVE_INIT,
     ACTIVE_ON,
+    ALL_AREAS,
     CONF_ACT_LEVEL,
     CONF_ACTION,
     CONF_ACTION_CMD,
@@ -149,6 +150,7 @@ class DynaliteDevices:
         self._default_query_channel = 0
         self._active = ""
         self._auto_discover = None
+        self._handle_area_zero = True
         self._loop: asyncio.AbstractEventLoop | None = None
         self._new_device_func = new_device_func
         self._update_device_func = update_device_func
@@ -236,6 +238,7 @@ class DynaliteDevices:
         self._auto_discover = configurator.auto_discover
         self._active = configurator.active
         self._poll_timer = configurator.poll_timer
+        self._handle_area_zero = configurator.handle_area_zero
         self._default_fade = configurator.default_fade
         self._default_query_channel = configurator.default_query_channel
         self._default_presets = configurator.default_presets
@@ -788,35 +791,41 @@ class DynaliteDevices:
         )
 
     def _linked_preset_events(self, event: DynetEvent) -> list[DynetEvent]:
-        """Return the same preset for each area the preset's area is a base link of.
+        """Return the same preset for each area that the preset's area reaches.
 
-        That is an area whose configured channels all have it as their base link
-        area, so the load controllers move all of them. An area that is only
-        partly linked keeps its preset, as its other channels don't move.
+        Area 0 is all areas, so it reaches every configured area, unless
+        handle_area_zero is off. Another area reaches each area whose configured
+        channels all have it as their base link area, so the load controllers
+        move all of them. An area that is only partly linked keeps its preset, as
+        its other channels don't move.
         """
         assert event.data
         source_area = event.data[CONF_AREA]
-        result = []
-        for area, items in sorted(self._configured_items.items()):
-            channels = items[CONF_CHANNEL]
-            if area == source_area or not channels:
-                continue
-            settings = self._area[area][CONF_CHANNEL]
-            if all(
-                settings[channel].get(CONF_BASE_LINK_AREA) == source_area
-                for channel in channels
-            ):
-                result.append(
-                    DynetEvent(
-                        event_type=EVENT_PRESET,
-                        data={
-                            **event.data,
-                            CONF_AREA: area,
-                            CONF_SOURCE_AREA: source_area,
-                        },
-                    )
+        if source_area == ALL_AREAS:
+            reached = (
+                [area for area in sorted(self._configured_items) if area != ALL_AREAS]
+                if self._handle_area_zero
+                else []
+            )
+        else:
+            reached = [
+                area
+                for area, items in sorted(self._configured_items.items())
+                if area != source_area
+                and items[CONF_CHANNEL]
+                and all(
+                    self._area[area][CONF_CHANNEL][channel].get(CONF_BASE_LINK_AREA)
+                    == source_area
+                    for channel in items[CONF_CHANNEL]
                 )
-        return result
+            ]
+        return [
+            DynetEvent(
+                event_type=EVENT_PRESET,
+                data={**event.data, CONF_AREA: area, CONF_SOURCE_AREA: source_area},
+            )
+            for area in reached
+        ]
 
     def ensure_area(self, area: int) -> None:
         """Configure a default area if it is not yet in config."""

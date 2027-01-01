@@ -112,3 +112,5 @@ class NetworkConfig:
     discover: bool = False
     # Seconds between updates of the position of a moving cover
     cover_interval: float = 1.0
+    # Whether a preset selected in area 0 (all areas) is also one of every area
+    handle_area_zero: bool = True
