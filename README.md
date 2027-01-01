@@ -254,8 +254,19 @@ in 8. Higher presets have no factory level. Turn this off with
 (`NetworkConfig(default_preset_levels=False)`); then only the configured levels are
 used, as before. A light takes the level, and a switch is on at any level above 0.
 
+With `"learn_preset_levels": True` (`NetworkConfig(learn_preset_levels=True)`),
+the library asks each light and switch channel for the levels its load controller
+stores ("request preset level", 0x91), once, after all other queries. A channel is
+asked for preset 1 first, and only if it answers for presets 2-8 and the presets
+of its area and base link area: some load controllers (older relay firmware)
+never answer, and then they cost one query each. This is off by default, as it
+adds bus traffic: up to one query per channel, then about 8 more per channel that
+answers, one every 0.2 seconds. A learned level comes after the channel's own and
+before the factory one. Levels that a channel reports on its own (0x92) are kept
+too.
+
 When a channel is told to go to a preset, its own level comes first, then the
-preset's own `level`, then the factory level.
+preset's own `level`, then the learned or factory level.
 
 ## Forgetting a device
 

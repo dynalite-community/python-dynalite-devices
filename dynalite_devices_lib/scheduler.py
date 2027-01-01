@@ -34,6 +34,8 @@ class Kind(IntEnum):
     STATE = 2
     # Asks for a value that is asked for again and again
     POLL = 3
+    # Asks for something that hardly ever changes, when nothing else waits
+    LEARN = 4
 
 
 @dataclass(eq=False, kw_only=True)

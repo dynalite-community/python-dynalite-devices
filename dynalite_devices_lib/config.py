@@ -25,6 +25,7 @@ from .const import (
     CONF_HANDLE_AREA_ZERO,
     CONF_HIDDEN_ENTITY,
     CONF_HOST,
+    CONF_LEARN_PRESET_LEVELS,
     CONF_LEVEL,
     CONF_NAME,
     CONF_NO_DEFAULT,
@@ -47,6 +48,7 @@ from .const import (
     CONF_TIME_COVER,
     CONF_TRIGGER,
     DEFAULT_CHANNEL_TYPE,
+    DEFAULT_LEARN_PRESET_LEVELS,
     DEFAULT_NAME,
     DEFAULT_PANEL_DEVICE_CODE,
     DEFAULT_PANEL_STATE_TYPE,
@@ -101,6 +103,14 @@ class DynaliteConfig:
             raise ValueError(
                 f"{CONF_DEFAULT_PRESET_LEVELS} must be true or false,"
                 f" got {self.default_preset_levels}"
+            )
+        self.learn_preset_levels = config.get(
+            CONF_LEARN_PRESET_LEVELS, DEFAULT_LEARN_PRESET_LEVELS
+        )
+        if not isinstance(self.learn_preset_levels, bool):
+            raise ValueError(
+                f"{CONF_LEARN_PRESET_LEVELS} must be true or false,"
+                f" got {self.learn_preset_levels}"
             )
         self.default_fade = config.get(CONF_DEFAULT, {}).get(CONF_FADE, 0)
         # None when not set, so each area can ask one of its own channels
@@ -166,6 +176,7 @@ class DynaliteConfig:
                 CONF_POLL_TIMER: network.cover_interval,
                 CONF_HANDLE_AREA_ZERO: network.handle_area_zero,
                 CONF_DEFAULT_PRESET_LEVELS: network.default_preset_levels,
+                CONF_LEARN_PRESET_LEVELS: network.learn_preset_levels,
                 CONF_DEFAULT: {CONF_FADE: network.fade},
                 CONF_AREA: {
                     number: cls._area_to_dict(area)

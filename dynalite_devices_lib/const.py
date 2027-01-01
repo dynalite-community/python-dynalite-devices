@@ -33,6 +33,7 @@ CONF_DEVICE_CODE = "device_code"
 CONF_DURATION = "duration"
 CONF_FADE = "fade"
 CONF_HANDLE_AREA_ZERO = "handle_area_zero"
+CONF_LEARN_PRESET_LEVELS = "learn_preset_levels"
 CONF_HIDDEN_ENTITY = "hidden"
 CONF_HOST = "host"
 CONF_LEVEL = "level"
@@ -66,6 +67,8 @@ ATTR_POSITION = "position"
 ATTR_TILT_POSITION = "tilt_position"
 
 DEFAULT_CHANNEL_TYPE = "light"
+# Asking the channels for their preset levels adds bus traffic, so it is opt-in
+DEFAULT_LEARN_PRESET_LEVELS = False
 DEFAULT_COVER_CLASS = "shutter"
 DEFAULT_NAME = "dynalite"
 DEFAULT_PANEL_DEVICE_CODE = 0xFD  # Antumbra panels (DACM)
@@ -100,6 +103,7 @@ EVENT_DISCONNECTED = "DISCONNECTED"
 EVENT_PRESET = "PRESET"
 EVENT_PACKET = "PACKET"
 EVENT_PHYSICAL_STATE = "PHYSICAL_STATE"
+EVENT_PRESET_LEVEL = "PRESET_LEVEL"
 
 NOTIFICATION_PACKET = "PACKET"
 NOTIFICATION_PRESET = "PRESET"
