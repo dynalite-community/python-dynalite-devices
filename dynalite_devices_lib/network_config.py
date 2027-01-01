@@ -10,6 +10,7 @@ from .const import (
     ACTIVE_ON,
     DEFAULT_LEARN_PRESET_LEVELS,
     DEFAULT_PANEL_STATE_TYPE,
+    DEFAULT_SETPOINT_JOIN,
 )
 
 # What fits in a packet that recalls a preset
@@ -106,6 +107,16 @@ class AreaConfig:
     # with that channel in the area answers, so None asks the lowest channel of
     # the area, or channel 1 if it has none.
     query_channel: int | None = None
+    # Whether the area has a temperature setpoint, user preference 0x0D. It is
+    # followed on the bus and can be set, but never asked for.
+    setpoint: bool = False
+    # The join byte of the packets that set the setpoint
+    setpoint_join: int = DEFAULT_SETPOINT_JOIN
+
+    def __post_init__(self) -> None:
+        """Check the join."""
+        if not 0 <= self.setpoint_join <= 255:
+            raise ValueError(f"A join is 0-255, not {self.setpoint_join}")
 
 
 @dataclass(frozen=True, kw_only=True)

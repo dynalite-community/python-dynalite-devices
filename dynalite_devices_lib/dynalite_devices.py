@@ -34,6 +34,7 @@ from .const import (
     CONF_NONE,
     CONF_OPEN_PRESET,
     CONF_PORT,
+    CONF_PREFERENCE,
     CONF_PRESET,
     CONF_PRESET_LEVELS,
     CONF_QUERY_CHANNEL,
@@ -42,6 +43,8 @@ from .const import (
     CONF_ROOM,
     CONF_ROOM_OFF,
     CONF_ROOM_ON,
+    CONF_SETPOINT,
+    CONF_SETPOINT_JOIN,
     CONF_SOURCE_AREA,
     CONF_STATE_TYPE,
     CONF_STATE_VALUE,
@@ -50,6 +53,7 @@ from .const import (
     CONF_TILT_TIME,
     CONF_TIME_COVER,
     CONF_TRGT_LEVEL,
+    CONF_VALUE,
     DEFAULT_CHANNEL_TYPE,
     DEFAULT_COVER_CLASS,
     EVENT_CHANNEL,
@@ -59,10 +63,12 @@ from .const import (
     EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
     EVENT_PRESET_LEVEL,
+    EVENT_USER_PREFERENCE,
     FACTORY_PRESET_LEVELS,
     LOGGER,
     NOTIFICATION_PACKET,
     NOTIFICATION_PRESET,
+    USER_PREFERENCE_SETPOINT,
 )
 from .cover import DynaliteTimeCoverDevice, DynaliteTimeCoverWithTiltDevice
 from .dynalite import Dynalite
@@ -302,7 +308,7 @@ class DynaliteDevices:
             config = self._area[number]
             result[area] = [
                 config[conf] for conf in (CONF_NAME, CONF_FADE, CONF_QUERY_CHANNEL)
-            ]
+            ] + [config.get(conf) for conf in (CONF_SETPOINT, CONF_SETPOINT_JOIN)]
             for preset_number, preset in area.presets.items():
                 settings = config[CONF_PRESET][preset_number]
                 result[preset] = [
@@ -802,6 +808,9 @@ class DynaliteDevices:
         elif event.event_type == EVENT_PHYSICAL_STATE:
             LOGGER.debug("Received PHYSICAL_STATE message")
             self.handle_physical_state(event)
+        elif event.event_type == EVENT_USER_PREFERENCE:
+            LOGGER.debug("Received USER_PREFERENCE message")
+            self.handle_user_preference(event)
         else:
             assert event.event_type == EVENT_PACKET
             assert event.data
@@ -1282,6 +1291,21 @@ class DynaliteDevices:
             return
         device.update_temperature(temperature)
 
+    def handle_user_preference(self, event: DynetEvent) -> None:
+        """Update the setpoint of an area that has one."""
+        assert event.data
+        area = event.data[CONF_AREA]
+        if (
+            event.data[CONF_PREFERENCE] != USER_PREFERENCE_SETPOINT
+            or self.get_setpoint_join(area) is None
+        ):
+            return
+        setpoint = decode_temperature(*event.data[CONF_VALUE])
+        if setpoint is None:
+            LOGGER.debug("Invalid setpoint - data=%s", event.data)
+            return
+        self.get_area(area).setpoint_changed(setpoint)
+
     def add_timer_listener(self, callback_func: Callable[[], None]) -> None:
         """Add a listener to the timer and start if needed."""
         self._timer_callbacks.add(callback_func)
@@ -1330,6 +1354,11 @@ class DynaliteDevices:
     async def send_preset(self, area: int, preset: int, fade: float) -> None:
         """Select a preset in an area, and return once it is sent."""
         await self._dynalite.send_preset(area, preset, fade)
+        await asyncio.sleep(0)  # let the event loop update the state first
+
+    async def send_setpoint(self, area: int, setpoint: float, join: int) -> None:
+        """Set the setpoint of an area, and return once it is sent."""
+        await self._dynalite.send_setpoint(area, setpoint, join)
         await asyncio.sleep(0)  # let the event loop update the state first
 
     def request_area_preset(self, area: int, query_channel: int | None) -> None:
@@ -1490,6 +1519,10 @@ class DynaliteDevices:
             return self._settings(area)[CONF_PRESET][preset][CONF_FADE]
         except KeyError:
             return self._default_fade
+
+    def get_setpoint_join(self, area: int) -> int | None:
+        """Return the join for the setpoint of an area, or None if it has none."""
+        return self._area.get(area, {}).get(CONF_SETPOINT_JOIN)
 
     def get_multi_name(self, area: int) -> str:
         """Return the name of a multi-device."""

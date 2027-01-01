@@ -19,8 +19,10 @@ from .const import (
     CONF_ACTION_REPORT,
     CONF_AREA,
     CONF_CHANNEL,
+    CONF_PREFERENCE,
     CONF_PRESET,
     CONF_TRGT_LEVEL,
+    CONF_VALUE,
     CONNECTION_RETRY_DELAY,
     CONNECTION_TIMEOUT,
     DYNET2_FRAME_TIMEOUT,
@@ -30,12 +32,14 @@ from .const import (
     EVENT_DISCONNECTED,
     EVENT_PACKET,
     EVENT_PRESET,
+    EVENT_USER_PREFERENCE,
     KEEPALIVE_COUNT,
     KEEPALIVE_IDLE,
     KEEPALIVE_INTERVAL,
     LOGGER,
     MESSAGE_DELAY,
     UNACKED_TIMEOUT,
+    USER_PREFERENCE_SETPOINT,
 )
 from .dynet import (
     DYNET2_SYNC,
@@ -248,6 +252,31 @@ class Dynalite:
             CONF_PRESET: preset,
         }
         self.broadcast(DynetEvent(event_type=EVENT_PRESET, data=broadcast_data))
+
+    async def send_setpoint(self, area: int, setpoint: float, join: int) -> None:
+        """Set the setpoint of an area, and return once it is sent.
+
+        It is sent also when the area has it already, as the panels may have
+        lost it. The state follows when it is sent. See Scheduler.send for the
+        errors.
+        """
+        packet = DynetPacket.set_user_preference_temperature_packet(
+            area, USER_PREFERENCE_SETPOINT, setpoint, join
+        )
+        await self.scheduler.send(
+            packet,
+            Kind.COMMAND,
+            on_sent=lambda: self.broadcast(
+                DynetEvent(
+                    event_type=EVENT_USER_PREFERENCE,
+                    data={
+                        CONF_AREA: area,
+                        CONF_PREFERENCE: USER_PREFERENCE_SETPOINT,
+                        CONF_VALUE: packet.data[1:3],
+                    },
+                )
+            ),
+        )
 
     def request_channel_level(
         self,

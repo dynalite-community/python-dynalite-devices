@@ -67,7 +67,10 @@ class OpcodeType(Enum):
     ENABLE_OCCUPANCY_ALL = 61
     AREA_JOIN_MASK = 64
     PANEL_LIGHTING = 72
+    # The same opcode, by what it does: set a user preference of an area
+    SET_USER_PREFERENCE = 72
     REQUEST_AREA_TEMP = 73
+    REPORT_USER_PREFERENCE = 74
     RAMP_ALL_CHANNELS = 95
     REPORT_CHANNEL_LEVEL = 96
     REQUEST_CHANNEL_LEVEL = 97
