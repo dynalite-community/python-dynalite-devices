@@ -28,6 +28,7 @@ CONF_CHANNEL_TYPE = "type"
 CONF_CLOSE_PRESET = "close"
 CONF_DEFAULT = "default"
 CONF_DEVICE_CLASS = "class"
+CONF_DEFAULT_PRESET_LEVELS = "default_preset_levels"
 CONF_DEVICE_CODE = "device_code"
 CONF_DURATION = "duration"
 CONF_FADE = "fade"
@@ -85,6 +86,9 @@ DEFAULT_TEMPLATES: dict[str, dict[str, str | int]] = {
         CONF_TILT_TIME: 0,
     },
 }
+# The level of every channel in presets 1-8 of a load controller from the factory
+FACTORY_PRESET_LEVELS = {1: 1.0, 2: 0.7, 3: 0.4, 4: 0.0, 5: 0.8, 6: 0.6, 7: 0.5, 8: 0.2}
+
 DEFAULT_PRESETS = {
     "1": {CONF_NAME: "On", CONF_LEVEL: 1.0},
     "4": {CONF_NAME: "Off", CONF_LEVEL: 0.0},

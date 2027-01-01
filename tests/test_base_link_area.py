@@ -108,7 +108,11 @@ async def test_preset_reaches_linked_area(mock_gateway):
         assert current_preset(mock_gateway, area) == 1
         assert devices[f"{area}_preset_1"].is_on
         assert not devices[f"{area}_preset_4"].is_on
-    await mock_gateway.check_updates([room], True)
+    # The linked channels, also the one of area 3, go to the factory level of 4
+    linked_channels = ["2_channel_1", "2_channel_2", "3_channel_1"]
+    await mock_gateway.check_updates(
+        [room, *(devices[channel] for channel in linked_channels)], True
+    )
     await mock_gateway.check_notifications(
         [
             packet_notification(packet.raw_msg),

@@ -17,6 +17,7 @@ from .const import (
     CONF_CHANNEL_TYPE,
     CONF_CLOSE_PRESET,
     CONF_DEFAULT,
+    CONF_DEFAULT_PRESET_LEVELS,
     CONF_DEVICE_CLASS,
     CONF_DEVICE_CODE,
     CONF_DURATION,
@@ -95,6 +96,12 @@ class DynaliteConfig:
                 f"{CONF_HANDLE_AREA_ZERO} must be true or false,"
                 f" got {self.handle_area_zero}"
             )
+        self.default_preset_levels = config.get(CONF_DEFAULT_PRESET_LEVELS, True)
+        if not isinstance(self.default_preset_levels, bool):
+            raise ValueError(
+                f"{CONF_DEFAULT_PRESET_LEVELS} must be true or false,"
+                f" got {self.default_preset_levels}"
+            )
         self.default_fade = config.get(CONF_DEFAULT, {}).get(CONF_FADE, 0)
         # None when not set, so each area can ask one of its own channels
         user_query_channel = config.get(CONF_DEFAULT, {}).get(CONF_QUERY_CHANNEL)
@@ -158,6 +165,7 @@ class DynaliteConfig:
                 CONF_AUTO_DISCOVER: network.discover,
                 CONF_POLL_TIMER: network.cover_interval,
                 CONF_HANDLE_AREA_ZERO: network.handle_area_zero,
+                CONF_DEFAULT_PRESET_LEVELS: network.default_preset_levels,
                 CONF_DEFAULT: {CONF_FADE: network.fade},
                 CONF_AREA: {
                     number: cls._area_to_dict(area)

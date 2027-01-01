@@ -13,7 +13,7 @@ from dynalite_devices_lib.dynalitebase import DynaliteChannelBaseDevice
 from dynalite_devices_lib.dynet import DynetPacket
 from dynalite_devices_lib.network_config import AreaConfig, ChannelConfig, NetworkConfig
 
-from .test_base_link_area import BLA, config_with, start
+from .test_base_link_area import BLA, config_with as base_config, start
 from .test_compatibility import ignore_callbacks, sent
 
 
@@ -54,6 +54,13 @@ AREAS = {
         dyn_const.CONF_CHANNEL: {"1": levels(p1=1.0, p2=0, p4=0.5)},
     },
 }
+
+
+def config_with(active=dyn_const.ACTIVE_OFF, defaults=False, **areas):
+    """Return a configuration with the given areas, by default without factory levels."""
+    config = base_config(active, **areas)
+    config[dyn_const.CONF_DEFAULT_PRESET_LEVELS] = defaults
+    return config
 
 
 def channel_level(gateway, area, channel):

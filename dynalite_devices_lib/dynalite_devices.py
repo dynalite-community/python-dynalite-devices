@@ -57,6 +57,7 @@ from .const import (
     EVENT_PACKET,
     EVENT_PHYSICAL_STATE,
     EVENT_PRESET,
+    FACTORY_PRESET_LEVELS,
     LOGGER,
     NOTIFICATION_PACKET,
     NOTIFICATION_PRESET,
@@ -154,6 +155,7 @@ class DynaliteDevices:
         self._active = ""
         self._auto_discover = None
         self._handle_area_zero = True
+        self._default_preset_levels = True
         self._loop: asyncio.AbstractEventLoop | None = None
         self._new_device_func = new_device_func
         self._update_device_func = update_device_func
@@ -242,6 +244,7 @@ class DynaliteDevices:
         self._active = configurator.active
         self._poll_timer = configurator.poll_timer
         self._handle_area_zero = configurator.handle_area_zero
+        self._default_preset_levels = configurator.default_preset_levels
         self._default_fade = configurator.default_fade
         self._default_query_channel = configurator.default_query_channel
         self._set_query_channel = configurator.set_query_channel
@@ -862,8 +865,30 @@ class DynaliteDevices:
 
     def _preset_level(self, area: int, channel: int, preset: int) -> float | None:
         """Return the level of a channel in a preset, or None if not known."""
+        level = self._configured_preset_level(area, channel, preset)
+        if level is None:
+            level = self._device_preset_level(area, channel, preset)
+        return level
+
+    def _configured_preset_level(
+        self, area: int, channel: int, preset: int
+    ) -> float | None:
+        """Return the level of a channel in a preset from its own settings."""
         channel_config = self._area.get(area, {}).get(CONF_CHANNEL, {}).get(channel, {})
         return channel_config.get(CONF_PRESET_LEVELS, {}).get(preset)
+
+    def _device_preset_level(
+        self, area: int, channel: int, preset: int
+    ) -> float | None:
+        """Return the level of a channel in a preset that its device would have.
+
+        Without settings for it, this is what was learned from the device, and
+        else the factory level of presets 1-8, if default_preset_levels is on.
+        """
+        # Levels learned from the device go here, before the factory ones (#57)
+        if self._default_preset_levels:
+            return FACTORY_PRESET_LEVELS.get(preset)
+        return None
 
     def _apply_preset_levels(self, source_area: int, preset: int) -> None:
         """Set each channel that a selected preset moves to its level in it.
@@ -1019,12 +1044,21 @@ class DynaliteDevices:
             area_preset = self._area.get(area, {}).get(CONF_PRESET, {})
             area_level = area_preset.get(preset_num, {}).get(CONF_LEVEL)
             area_channels = self._added_channels.get(area, {})
+            # a time cover's channel moves with the cover, so it gets no guesses
+            is_cover = self._area.get(area, {}).get(CONF_TEMPLATE) == CONF_TIME_COVER
             # without a channel, it is for all the channels in the area
             for cur_channel in [channel] if channel else list(area_channels):
-                # The channel's own level in the preset comes first
-                target_level = self._preset_level(area, cur_channel, preset_num)
+                # The channel's own level in the preset comes first, then the
+                # preset's level, then what the device would have
+                target_level = self._configured_preset_level(
+                    area, cur_channel, preset_num
+                )
                 if target_level is None:
                     target_level = area_level
+                if target_level is None and not is_cover:
+                    target_level = self._device_preset_level(
+                        area, cur_channel, preset_num
+                    )
                 if target_level is not None:
                     self._update_channel(area, cur_channel, target_level, target_level)
 

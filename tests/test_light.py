@@ -180,8 +180,9 @@ async def test_all_channels_to_preset(mock_gateway):
         "dynalite_area_1_channel_2": 51,
         "dynalite_area_2_channel_1": 0,
     }
-    # An area or preset we know nothing about changes nothing
-    for area, preset in ((3, 2), (1, 7)):
+    # An area or preset we know nothing about changes nothing. The factory
+    # levels are only for presets 1-8.
+    for area, preset in ((3, 2), (1, 9)):
         packet = DynetPacket.fade_area_channel_preset_packet(area, 256, preset, 0.0)
         await mock_gateway.receive(packet)
         await mock_gateway.check_updates([])

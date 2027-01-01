@@ -116,7 +116,10 @@ async def test_channel_discovered(mock_gateway):
 
 @pytest.mark.asyncio
 async def test_presets_and_levels(mock_gateway):
-    """Test that only channels told to go to a preset use its level."""
+    """Test that only channels told to go to a preset use its level.
+
+    A recalled preset gives them the factory level of preset 1 instead.
+    """
     area, _ = await start(
         mock_gateway,
         kids_room(channel=CHANNELS, preset={"1": {dyn_const.CONF_LEVEL: 0.2}}),
@@ -124,9 +127,9 @@ async def test_presets_and_levels(mock_gateway):
     )
     lamp, fan = area.channels.values()
     await area.recall_preset(1)
-    assert (lamp.level, fan.level) == (None, None)
+    assert (lamp.level, fan.level) == (1.0, 1.0)
     # 0x6B: fade channel 1, and then all channels, to preset 1
-    for channel, levels in ((0, (0.2, None)), (0xFF, (0.2, 0.2))):
+    for channel, levels in ((0, (0.2, 1.0)), (0xFF, (0.2, 0.2))):
         message = [0x1C, 12, channel, 0x6B, 0, 0, 0xFF]
         message.append(DynetPacket.calc_sum(message))
         await mock_gateway.receive_message(bytes(message))
