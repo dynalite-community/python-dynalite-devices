@@ -178,6 +178,21 @@ they are configured again, and never replaced.
 Devices found by autodiscovery stay, even when it is turned off later, until they
 are forgotten or the library is restarted.
 
+To know whether bus traffic for a channel or preset would make it appear, also one
+that was never seen, ask the network. It answers for the configuration applied
+last, and sends nothing:
+
+```python
+devices.network.can_discover_channel(12, 3)  # -> bool
+devices.network.can_discover_preset(12, 4)  # -> bool
+```
+
+That is true with `autodiscover` on, unless the area has a template (a room or a
+time cover), which hides what is discovered in it. Configured channels and presets
+are there anyway, also in an area with a template. So an application that keeps
+entities over a restart can keep one that is configured or can be discovered, and
+remove the rest. Autodiscovery only adds channels and presets.
+
 ### Typed configuration
 
 `devices.network.configure()` takes a typed configuration, and says what changed:
