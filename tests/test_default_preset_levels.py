@@ -137,12 +137,30 @@ async def test_channel_to_preset(mock_gateway):
     ignore_callbacks(mock_gateway)
 
 
+@pytest.mark.asyncio
+async def test_off_by_default(mock_gateway):
+    """Test that without the setting a preset sets no factory levels."""
+    config = defaults_config()
+    del config[dyn_const.CONF_DEFAULT_PRESET_LEVELS]
+    devices = await start(mock_gateway, config)
+    for preset in FACTORY:
+        await select(mock_gateway, 2, preset)
+        assert channel_level(mock_gateway, 2, 1) is None
+        assert channel_level(mock_gateway, 2, 2) is None
+    assert devices["2_channel_1"].brightness == 0
+    assert not devices["2_channel_2"].is_on
+    # A channel's own level is still set
+    await select(mock_gateway, 2, 1)
+    assert channel_level(mock_gateway, 2, 3) == 0.3
+    ignore_callbacks(mock_gateway)
+
+
 def test_config():
-    """Test the setting in the dict and typed configurations, on by default."""
-    assert DynaliteConfig({}).default_preset_levels is True
-    setting = {dyn_const.CONF_DEFAULT_PRESET_LEVELS: False}
-    assert DynaliteConfig(setting).default_preset_levels is False
-    assert NetworkConfig().default_preset_levels is True
+    """Test the setting in the dict and typed configurations, off by default."""
+    assert DynaliteConfig({}).default_preset_levels is False
+    setting = {dyn_const.CONF_DEFAULT_PRESET_LEVELS: True}
+    assert DynaliteConfig(setting).default_preset_levels is True
+    assert NetworkConfig().default_preset_levels is False
     for value in (True, False):
         network = NetworkConfig(default_preset_levels=value)
         assert DynaliteConfig.from_network(network, {}).default_preset_levels is value

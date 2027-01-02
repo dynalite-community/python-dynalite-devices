@@ -72,6 +72,8 @@ ATTR_POSITION = "position"
 ATTR_TILT_POSITION = "tilt_position"
 
 DEFAULT_CHANNEL_TYPE = "light"
+# Factory preset levels are wrong on sites with their own programming, so opt-in
+DEFAULT_DEFAULT_PRESET_LEVELS = False
 # Asking the channels for their preset levels adds bus traffic, so it is opt-in
 DEFAULT_LEARN_PRESET_LEVELS = False
 DEFAULT_COVER_CLASS = "shutter"

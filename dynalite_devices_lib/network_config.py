@@ -8,6 +8,7 @@ from .const import (
     ACTIVE_INIT,
     ACTIVE_OFF,
     ACTIVE_ON,
+    DEFAULT_DEFAULT_PRESET_LEVELS,
     DEFAULT_LEARN_PRESET_LEVELS,
     DEFAULT_PANEL_STATE_TYPE,
     DEFAULT_SETPOINT_JOIN,
@@ -145,8 +146,9 @@ class NetworkConfig:
     cover_interval: float = 1.0
     # Whether a preset selected in area 0 (all areas) is also one of every area
     handle_area_zero: bool = True
-    # Whether a channel without its own level in presets 1-8 takes the factory one
-    default_preset_levels: bool = True
+    # Whether a channel without its own level in presets 1-8 takes the factory one.
+    # Off by default, as a site with its own programming has other levels.
+    default_preset_levels: bool = DEFAULT_DEFAULT_PRESET_LEVELS
     # Whether to ask each light and switch channel once for its preset levels.
     # Off by default, as that adds bus traffic.
     learn_preset_levels: bool = DEFAULT_LEARN_PRESET_LEVELS

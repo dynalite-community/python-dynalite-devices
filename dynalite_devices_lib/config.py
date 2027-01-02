@@ -50,6 +50,7 @@ from .const import (
     CONF_TIME_COVER,
     CONF_TRIGGER,
     DEFAULT_CHANNEL_TYPE,
+    DEFAULT_DEFAULT_PRESET_LEVELS,
     DEFAULT_LEARN_PRESET_LEVELS,
     DEFAULT_NAME,
     DEFAULT_PANEL_DEVICE_CODE,
@@ -101,7 +102,9 @@ class DynaliteConfig:
                 f"{CONF_HANDLE_AREA_ZERO} must be true or false,"
                 f" got {self.handle_area_zero}"
             )
-        self.default_preset_levels = config.get(CONF_DEFAULT_PRESET_LEVELS, True)
+        self.default_preset_levels = config.get(
+            CONF_DEFAULT_PRESET_LEVELS, DEFAULT_DEFAULT_PRESET_LEVELS
+        )
         if not isinstance(self.default_preset_levels, bool):
             raise ValueError(
                 f"{CONF_DEFAULT_PRESET_LEVELS} must be true or false,"

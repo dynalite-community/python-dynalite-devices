@@ -163,7 +163,7 @@ class DynaliteDevices:
         self._active = ""
         self._auto_discover = None
         self._handle_area_zero = True
-        self._default_preset_levels = True
+        self._default_preset_levels = False
         self._learn_preset_levels = False
         # The preset levels that the channels reported, by area and channel
         self._learned_levels: dict[tuple[int, int], dict[int, float]] = {}
