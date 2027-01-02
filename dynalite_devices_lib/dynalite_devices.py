@@ -380,7 +380,7 @@ class DynaliteDevices:
         auto_discovered = auto_discovered or bool(self._auto_discover)
         self.ensure_area(area)
         area_config = self._area[area]
-        hidden = CONF_TEMPLATE in area_config or not auto_discovered
+        hidden = not self.discovery_shows(area, auto_discovered)
         fade = area_config[CONF_FADE]
         if conf == CONF_PRESET:
             area_config[conf][item] = DynaliteConfig.configure_preset(
@@ -399,13 +399,21 @@ class DynaliteDevices:
         It may have been removed from the configuration. Then it is found again,
         if autodiscovery would show it.
         """
-        area_config = self._area.get(area, {})
-        if (
-            self._auto_discover
-            and item not in area_config.get(conf, {})
-            and CONF_TEMPLATE not in area_config
-        ):
+        configured = item in self._area.get(area, {}).get(conf, {})
+        if not configured and self.discovery_shows(area):
             self._add_discovered(area, conf, item)
+
+    def discovery_shows(self, area: int, found_before: bool = False) -> bool:
+        """Return whether a preset or channel found on the bus in an area is shown.
+
+        That is with autodiscovery, or when it was found with autodiscovery
+        before, and not in an area with a template. This is the one place for
+        that rule: DynetNetwork.can_discover_channel and can_discover_preset
+        use it too.
+        """
+        return (found_before or bool(self._auto_discover)) and (
+            CONF_TEMPLATE not in self._area.get(area, {})
+        )
 
     def _drop_devices(self) -> list[DynaliteBaseDevice]:
         """Drop the devices that have to go or be replaced, and return them.

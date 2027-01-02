@@ -181,6 +181,25 @@ class DynetNetwork:
         self._bridge.check_connected()
         await self._bridge.send_request(area, channel)
 
+    def can_discover_channel(self, area: int, channel: int) -> bool:
+        """Return whether bus traffic for a channel would make it appear.
+
+        It answers for the configuration that was applied last, also for a
+        channel that was never seen: True with autodiscovery, unless the area
+        has a template (such as a time cover), which hides what is discovered
+        in it. A configured channel is there anyway, even in an area with a
+        template, so this only says whether discovery could add it. Nothing is
+        sent to the bus.
+        """
+        return self._bridge.discovery_shows(area)
+
+    def can_discover_preset(self, area: int, preset: int) -> bool:
+        """Return whether bus traffic for a preset would make it appear.
+
+        The same as can_discover_channel, for a preset.
+        """
+        return self._bridge.discovery_shows(area)
+
     @property
     def areas(self) -> dict[int, "Area"]:
         """Return the areas that are configured or were discovered, by number."""
