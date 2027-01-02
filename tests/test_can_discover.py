@@ -123,7 +123,9 @@ def test_removed_channel_not_found_again_in_template_area():
             id="on, configured area",
         ),
         pytest.param(
-            NetworkConfig(discover=True, areas={1: AreaConfig(cover=TimedCoverConfig())}),
+            NetworkConfig(
+                discover=True, areas={1: AreaConfig(cover=TimedCoverConfig())}
+            ),
             False,
             id="on, cover",
         ),
