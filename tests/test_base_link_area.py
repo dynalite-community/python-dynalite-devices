@@ -98,7 +98,9 @@ async def test_preset_reaches_linked_area(mock_gateway):
     In the partly linked area, the channels are now in different presets, so it
     shows none, and gets no notification.
     """
-    devices = await start(mock_gateway, config_with(**LINKED_AREAS))
+    config = config_with(**LINKED_AREAS)
+    config[dyn_const.CONF_DEFAULT_PRESET_LEVELS] = True
+    devices = await start(mock_gateway, config)
     room = devices["2_room_switch"]
     await turn_on(mock_gateway, 2, 3, 5, 6)
     assert room.is_on

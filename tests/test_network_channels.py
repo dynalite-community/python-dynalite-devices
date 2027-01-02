@@ -120,11 +120,9 @@ async def test_presets_and_levels(mock_gateway):
 
     A recalled preset gives them the factory level of preset 1 instead.
     """
-    area, _ = await start(
-        mock_gateway,
-        kids_room(channel=CHANNELS, preset={"1": {dyn_const.CONF_LEVEL: 0.2}}),
-        3,
-    )
+    config = kids_room(channel=CHANNELS, preset={"1": {dyn_const.CONF_LEVEL: 0.2}})
+    config[dyn_const.CONF_DEFAULT_PRESET_LEVELS] = True
+    area, _ = await start(mock_gateway, config, 3)
     lamp, fan = area.channels.values()
     await area.recall_preset(1)
     assert (lamp.level, fan.level) == (1.0, 1.0)
